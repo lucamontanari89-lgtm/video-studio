@@ -6,6 +6,7 @@
   look   STRETCH... --work W         closer look: moment numbers (12 15) or CLIP@START-END, one strip
   render STORY.json --work W --out F [--preview]
                                      build the film described by STORY.json and check it
+  go     STUDIO                      the same steps with questions, for a double click
 
 Runs on Linux, macOS and Windows. The user's clips are only ever read: nothing here writes to,
 moves or deletes a file in INBOX.
@@ -18,8 +19,11 @@ HOME = Path(os.environ.get("VIDEO_STORY_HOME", Path.home() / ".video-story"))
 MODEL_URL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/"
 FACES = "https://raw.githubusercontent.com/ShiqiYu/libfacedetection.train/master/onnx/yunet_n_640_640.onnx"
 MODEL = "sherpa-onnx-whisper-turbo"
+# tried together; change them together and run the tests again
+PACKAGES = ["numpy==2.6.0", "opencv-python-headless==5.1.0.95", "pillow==13.0.0", "sherpa-onnx==2.0.4"]
 EXTS = {".mp4", ".mov", ".m4v", ".avi", ".mts", ".mkv"}
 RATE = 48000
+BEFORE, AFTER = .35, .2          # seconds of air kept around each sentence: the first word is easily lost
 os.environ.setdefault("OPENCV_LOG_LEVEL", "ERROR")
 
 
@@ -70,7 +74,8 @@ def probe(path):
     date, source = when(path, j["format"].get("tags", {}))
     return {"seconds": round(float(j["format"]["duration"]), 2), "w": w, "h": h, "fps": round(n / d, 2) if d else 25,
             "transfer": v.get("color_transfer", ""), "v": v["index"], "a": aud[0]["index"] if aud else None,
-            "date": date.isoformat(timespec="seconds"), "date_from": source, "mb": round(path.stat().st_size / 1e6)}
+            "date": date.isoformat(timespec="seconds"), "date_from": source, "mb": round(path.stat().st_size / 1e6),
+            "bytes": path.stat().st_size}
 
 
 def to_sdr(info):
@@ -92,13 +97,13 @@ def grab(path, info, t, width):
     return cv2.cvtColor(cv2.imdecode(np.frombuffer(r.stdout, np.uint8), 1), cv2.COLOR_BGR2RGB)
 
 
-def audio(path, stream, start=0, seconds=None, rate=RATE, channels=2):
+def audio(path, stream, start=0, seconds=None, rate=RATE, channels=2, af=None):
     import numpy as np
     if stream is None:
         return np.zeros((0, channels), np.float32)
     cut = ["-t", f"{seconds:.3f}"] if seconds else []
     r = ffmpeg("-v", "error", "-ss", f"{start:.3f}", *cut, "-i", path, "-map", f"0:{stream}",
-               "-ac", channels, "-ar", rate, "-f", "f32le", "-")
+               *(["-af", af] if af else []), "-ac", channels, "-ar", rate, "-f", "f32le", "-")
     return np.frombuffer(r.stdout, np.float32).reshape(-1, channels)
 
 
@@ -155,7 +160,7 @@ def setup(_):
     for f in ("zscale", "tonemap", "vidstabdetect"):
         if f" {f} " not in have:
             print(f"warning: this ffmpeg has no {f} filter (needed for {'steady shots' if 'vid' in f else 'iPhone HDR clips'})")
-    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "numpy", "opencv-python-headless", "pillow", "sherpa-onnx"], check=True)
+    subprocess.run([sys.executable, "-m", "pip", "install", "-q", *PACKAGES], check=True)
     HOME.mkdir(parents=True, exist_ok=True)
     if not (HOME / "silero_vad.onnx").exists():
         urllib.request.urlretrieve(MODEL_URL + "silero_vad.onnx", HOME / "silero_vad.onnx")
@@ -196,7 +201,7 @@ def speech(path, stream, lang):
     def drain():
         while not vad.empty():
             seg = vad.front
-            a0, b0 = max(0, seg.start - 5600), seg.start + len(seg.samples) + 3200  # a little air: the first word is easily lost
+            a0, b0 = max(0, seg.start - int(BEFORE * 16000)), seg.start + len(seg.samples) + int(AFTER * 16000)
             start, samples = a0 / 16000, pcm[a0:b0]
             vad.pop()
             s = speech.rec.create_stream()
@@ -247,9 +252,11 @@ def measure(path, info):
             if n % 6 == 3:
                 faces = finder.detect(f)[1] if finder and n % 12 == 3 else None
                 size = max((b[3] / h for b in faces), default=0) if faces is not None else 0
+                main = [b for b in faces if b[3] / h >= size / 2] if faces is not None else []      # not the people far behind
                 t = cv2.resize(g, (9, 8), interpolation=cv2.INTER_AREA)
                 rows.append({"sharp": float(cv2.Laplacian(g, cv2.CV_32F).var()), "light": float(g.mean()),
                              "faces": 0 if faces is None else len(faces), "face": round(float(size), 2),
+                             "at": [round(float(min(b[0] for b in main)) / w, 3), round(float(max(b[0] + b[2] for b in main)) / w, 3)] if main else None,
                              "print": int("".join("1" if b else "0" for b in (t[:, 1:] > t[:, :-1]).ravel()), 2)})
             n += 1
     if not rows:
@@ -286,40 +293,72 @@ def shortlist(clips, limit):
                      + (.8 + min(.6, 2 * face) if faces else 0) + min(1, said / 3) + (.5 if any(t0 <= x < t1 for x in c["loud"]) else 0)
                      - (.4 if end > 6 and (t0 < .5 or t1 > end - .5) else 0))   # the wobble of pressing the button
             flags = [f for f, on in (("dark", light < 30), ("shaky", shake > .7), ("soft", sharp < .3)) if on]
-            options.append({"clip": c["clip"], "in": t0, "out": t1, "score": round(score, 2), "faces": faces, "flags": flags,
+            quiet = not said and not any(t0 - 1 <= x < t1 for x in c["loud"])
+            options.append({"clip": c["clip"], "quiet": quiet, "in": t0, "out": t1, "score": round(score, 2), "faces": faces, "flags": flags,
                             "steady": .25 < shake, "voice": said > 1, "print": w[size // 2]["print"], "date": c["date"]})
         keep = []
-        for o in sorted(options, key=lambda o: -o["score"]):
+        options.sort(key=lambda o: -o["score"])
+        apart = lambda o, others: all(o["out"] + 3 <= k["in"] or k["out"] + 3 <= o["in"] for k in others)
+        for o in options:
             if len(keep) == min(6, 1 + int(end // 25)):
                 break
-            if all(o["out"] + 3 <= k["in"] or k["out"] + 3 <= o["in"] for k in keep) and not (keep and o["flags"]):
+            if apart(o, keep) and not (keep and o["flags"]):
                 keep.append(o)
-        for o in keep:                                                  # do not cut a sentence that starts or ends nearby
+        if len(keep) > 1 and not any(o["quiet"] for o in keep):         # voices and noise score high: save a place for a silent look
+            calm = next((o for o in options if o["quiet"] and not o["flags"] and apart(o, keep[:-1])), None)
+            if calm:
+                keep[-1] = calm
+        keep.sort(key=lambda o: o["in"])
+        for k, o in enumerate(keep):                                    # do not cut a sentence that starts or ends nearby
+            t0, t1 = o["in"], o["out"]                                  # only sentences that touch the moment itself, or talk would chain on and on
+            lo, hi = keep[k - 1]["out"] if k else 0, keep[k + 1]["in"] if k + 1 < len(keep) else end
             for b, e, _ in c["speech"]:
-                if e > o["in"] and b < o["out"] and e - b < 12:
-                    o["in"], o["out"] = max(0, min(o["in"], b)), min(end, max(o["out"], e))
+                if e - AFTER > t0 and b + BEFORE < t1 and e - b < 12:
+                    o["in"] = min(o["in"], max(b, lo))
+                    o["out"] = max(o["out"], min(e, hi))
             o["in"], o["out"] = round(o["in"], 2), round(o["out"], 2)
             o["said"] = " ".join(t for b, e, t in c["speech"] if e > o["in"] and b < o["out"])
         found += keep
-    found.sort(key=lambda o: -o["score"])
-    chosen, twins, seen = [], [], set()
+    found.sort(key=lambda o: (not o["quiet"], -o["score"]))
+    chosen, twins = [], []
     for o in found:
         twin = next((k for k in chosen if not o["said"] and k["clip"] != o["clip"] and (k["print"] ^ o["print"]).bit_count() <= 5
                      and abs((dt.datetime.fromisoformat(k["date"]) - dt.datetime.fromisoformat(o["date"])).total_seconds()) < 600), None)
         if twin:
             twins.append((o["clip"], twin["clip"]))
-        elif o["clip"] not in seen or len(chosen) < limit:
+        else:
             chosen.append(o)
-            seen.add(o["clip"])
+    best = {}
+    for o in chosen:
+        if o["clip"] not in best or o["score"] > best[o["clip"]]["score"]:
+            best[o["clip"]] = o
+    rest = [o for o in chosen if o is not best[o["clip"]]]              # quiet ones first, then by score
+    chosen = [*best.values(), *rest[:max(0, limit - len(best))]]
     chosen.sort(key=lambda o: (o["date"], o["in"]))
     return chosen, twins
+
+
+def number(moments, before):
+    """A moment keeps its number for good, so an old story.json still means the same pictures after a new scan."""
+    for i, m in enumerate(before, 1):
+        m.setdefault("n", i)
+    known = {(m["clip"], m["in"], m["out"]): m["n"] for m in before}
+    last = max(known.values(), default=0)
+    for m in moments:
+        m["n"] = known.get((m["clip"], m["in"], m["out"]))
+        if not m["n"]:
+            last += 1
+            m["n"] = last
+    now = {m["n"] for m in moments}
+    return [m for m in before if m["n"] not in now]
 
 
 def scan(a):
     inbox, work = Path(a.inbox), Path(a.work)
     (work / "sheets").mkdir(parents=True, exist_ok=True)
     cat = work / "catalog.json"
-    old = {c["clip"]: c for c in json.loads(cat.read_text("utf-8"))["clips"]} if cat.exists() else {}
+    before = json.loads(cat.read_text("utf-8")) if cat.exists() else {"clips": [], "moments": []}
+    old = {c["clip"]: c for c in before["clips"]}
     files = sorted(p for p in inbox.rglob("*") if p.suffix.lower() in EXTS and not p.name.startswith("."))
     clips, bad = [], []
     for p in files:
@@ -332,26 +371,31 @@ def scan(a):
         # DJI writes a small .LRF copy beside each clip: same film, far quicker to read
         light = next((q for q in (p.with_suffix(".LRF"), p.with_suffix(".lrf")) if q.exists()), None)
         prev = old.get(rel)
-        if prev and (prev["seconds"], prev["mb"], prev["lang"], "track" in prev) == (info["seconds"], info["mb"], a.lang, True):
-            info = {**prev, **info}
-        else:
-            info["lang"] = a.lang
-            info["speech"] = [] if a.no_speech else speech(p, info["a"], a.lang)
+        if prev and (prev["seconds"], prev.get("bytes", info["bytes"])) != (info["seconds"], info["bytes"]):
+            prev = None
+        info = {**(prev or {}), **info}
+        if "loud" not in info:
             info["loud"] = loud_moments(p, info["a"])
+        if "track" not in info or any(x["faces"] and "at" not in x for x in info["track"]):
             info["track"] = measure(light or p, probe(light) if light else info)
+        heard = info.get("heard", bool(info.get("speech"))) and info.get("lang") == a.lang
+        if not heard and not a.no_speech:
+            info["speech"], info["lang"], info["heard"] = speech(p, info["a"], a.lang), a.lang, True
+        info.setdefault("speech", [])
         info["_src"], info["_light"] = p, light
         clips.append(info)
         print(f"  {rel}  {clock(info['seconds'])}", flush=True)
     clips.sort(key=lambda c: c["date"])
 
     moments, twins = shortlist(clips, a.limit)
+    retired = number(moments, before["moments"])
     src = {c["clip"]: (c["_light"] or c["_src"], probe(c["_light"]) if c["_light"] else c) for c in clips}
     for f in (work / "sheets").glob("*.jpg"):
         f.unlink()
     shots = []
-    for i, m in enumerate(moments, 1):
+    for m in moments:
         d = m["out"] - m["in"]
-        shots += [(*src[m["clip"]], m["in"] + d * .2, f"{i}"), (*src[m["clip"]], m["in"] + d * .75, clock(d))]
+        shots += [(*src[m["clip"]], m["in"] + d * .2, f"{m['n']}"), (*src[m["clip"]], m["in"] + d * .75, clock(d))]
     sheets(shots, work / "sheets" / "shortlist", 40)
     if a.overview:
         shots = []
@@ -361,8 +405,8 @@ def scan(a):
         sheets(shots, work / "sheets" / "overview", 64)
 
     public = [{k: v for k, v in c.items() if k[0] != "_"} for c in clips]
-    cat.write_text(json.dumps({"inbox": str(inbox.resolve()), "clips": public, "moments": moments}, ensure_ascii=False), "utf-8")
-    number = {c["clip"]: i for i, c in enumerate(clips, 1)}
+    cat.write_text(json.dumps({"inbox": str(inbox.resolve()), "clips": public, "moments": moments + retired}, ensure_ascii=False), "utf-8")
+    place = {c["clip"]: i for i, c in enumerate(clips, 1)}
     md = ["CLIPS"]
     for i, c in enumerate(clips, 1):
         notes = ["vertical"] if c["h"] > c["w"] else []
@@ -370,12 +414,13 @@ def scan(a):
         notes += ["date unreliable"] if "unreliable" in c["date_from"] else []
         md.append(" | ".join([f"{i} {c['clip']}", c["date"][5:16].replace("T", " "), f"{c['seconds']:.0f}s", *notes]))
     md += ["", "MOMENTS (number | clip | seconds | notes | what is said)"]
-    for i, m in enumerate(moments, 1):
+    for m in moments:
         notes = [f"{m['faces']} face{'s' * (m['faces'] > 1)}"] if m["faces"] else []
-        md.append(" | ".join([str(i), str(number[m["clip"]]), f"{m['in']:g}-{m['out']:g}", ", ".join(notes + m["flags"]) or "-", m["said"]]).rstrip(" |"))
+        notes += ["quiet"] if m["quiet"] else []
+        md.append(" | ".join([str(m["n"]), str(place[m["clip"]]), f"{m['in']:g}-{m['out']:g}", ", ".join(notes + m["flags"]) or "-", m["said"]]).rstrip(" |"))
     md += [f"left out: {x} is nearly the same as {y}" for x, y in twins]
     (work / "shortlist.md").write_text("\n".join(md), "utf-8")
-    (work / "words.md").write_text("\n".join(f"{number[c['clip']]} [{b:.1f}-{e:.1f}] {t}" for c in clips for b, e, t in c["speech"]), "utf-8")
+    (work / "words.md").write_text("\n".join(f"{place[c['clip']]} [{b:.1f}-{e:.1f}] {t}" for c in clips for b, e, t in c["speech"]), "utf-8")
     print(f"{len(clips)} clips, {clock(sum(c['seconds'] for c in clips))} in all -> {len(moments)} moments in {work / 'shortlist.md'}")
     for b in bad:
         print("could not read:", b)
@@ -402,7 +447,7 @@ def shake(path, info, start, seconds):
 
 def load_catalog(work):
     c = json.loads((Path(work) / "catalog.json").read_text("utf-8"))
-    return Path(c["inbox"]), {x["clip"]: x for x in c["clips"]}, c["moments"]
+    return Path(c["inbox"]), {x["clip"]: x for x in c["clips"]}, {m.get("n", i): m for i, m in enumerate(c["moments"], 1)}
 
 
 def sheets(shots, name, per):
@@ -418,8 +463,8 @@ def look(a):
     inbox, clips, moments = load_catalog(a.work)
     shots = []
     for x in a.stretch:
-        if x.isdigit() and 0 < int(x) <= len(moments):
-            m = moments[int(x) - 1]
+        if x.isdigit() and int(x) in moments:
+            m = moments[int(x)]
             name, start, end = m["clip"], m["in"], m["out"]
         else:
             m = re.fullmatch(r"(.+)@([\d.]+)-([\d.]+)", x)
@@ -443,11 +488,130 @@ LOOKS = {
     # softer contrast, lifted shadows, rolled-off highlights, a touch of warmth
     "soft": ["curves=all='0/0.025 0.25/0.25 0.5/0.51 0.75/0.755 1/0.965'",
              "colorbalance=rm=0.02:bm=-0.02:rh=0.015:bh=-0.02", "eq=saturation=0.93"],
+    # deep shadows, golden light, slightly darker corners; no grain, no smoothing
+    "cinema": ["curves=all='0/0 0.25/0.2 0.5/0.47 0.75/0.755 1/0.98'",
+               "colorbalance=rs=0.02:bs=-0.02:rm=0.04:gm=0.01:bm=-0.04:rh=0.02:bh=-0.03", "eq=saturation=1.06", "vignette=PI/6"],
+    # the same idea, barely there
+    "warm": ["eq=saturation=1.04:contrast=1.02:brightness=0.01",
+               "colorbalance=rs=0.04:gs=0.01:bs=-0.04:rm=0.03:gm=0.01:bm=-0.03", "vignette=PI/6"],
 }
+SIZES = {"horizontal": (1920, 1080), "vertical": (1080, 1920), "square": (1080, 1080)}
+# what each style means unless story.json says otherwise. "cinema": the song leads, cuts fall on its beat, voices stay
+# underneath, and the sound of a shot runs a little past its picture
+STYLES = {"real": {"look": "soft", "title_on": 1, "level": -26, "duck": 12, "gain": 0, "tail": .12,
+                   "title_size": .085, "title_place": "middle", "shortest": 1},
+          "cinema": {"look": "cinema", "title_on": -1, "level": -18, "duck": 4, "gain": -6, "tail": .5,
+                     "title_size": .064, "title_place": "bottom", "shortest": .4}}
+PICTURE = 1.5                     # cinema style on a vertical film: wide clips become a 3:2 picture on black
+SLOWEST_SOUND = .8                # below this, slowed voices sound wrong: the shot is silent
+
+
+def beats(path, start, seconds, bpm=None):
+    """Times of the beats in a song, from `start`. Onsets, then the likeliest tempo, then the best even path through them."""
+    import numpy as np
+    rate, hop, size = 22050, 256, 1024
+    x = audio(path, 0, start, seconds, rate, 1)[:, 0]
+    if len(x) < rate * 4:
+        return []
+    f = np.lib.stride_tricks.sliding_window_view(x, size)[::hop] * np.hanning(size).astype(np.float32)
+    mag = np.log1p(100 * np.abs(np.fft.rfft(f, axis=1)))
+    e = np.concatenate([[0], np.maximum(0, np.diff(mag, axis=0)).sum(1)])
+    e = np.convolve(e, np.hanning(7) / np.hanning(7).sum(), "same")
+    e = (e - e.mean()) / (e.std() + 1e-9)
+    per = 60 * rate / hop                                               # frames in a beat = per / bpm
+    if not bpm:
+        ac = np.correlate(e, e, "full")[len(e) - 1:]
+        lags = np.arange(int(per / 200), min(int(per / 55), len(ac) - 1))
+        likely = ac[lags] * np.exp(-.5 * (np.log2(per / lags / 110) / .7) ** 2)
+        k = int(lags[likely.argmax()])
+        a, b, c = ac[k - 1], ac[k], ac[k + 1]
+        bpm = per / (k + (.5 * (a - c) / (a - 2 * b + c) if a - 2 * b + c else 0))
+    P = per / bpm
+    gaps = np.arange(round(P / 2), round(P * 2) + 1)
+    cost = 100 * np.log(gaps / P) ** 2
+    best, back = e.copy(), np.full(len(e), -1)
+    for i in range(gaps[0], len(e)):
+        g = gaps[gaps <= i]
+        v = best[i - g] - cost[:len(g)]
+        j = int(v.argmax())
+        if v[j] > 0:
+            best[i] += v[j]
+            back[i] = i - g[j]
+    i = len(e) - int(P) + int(best[-int(P):].argmax())
+    out = []
+    while i >= 0:
+        out.append((i * hop + size / 2) / rate)
+        i = back[i]
+    return [round(float(t), 3) for t in out[::-1]]
+
+
+def on_beat(shots, clips, grid, fps, D):
+    """Move the end of each shot so the next one starts on a beat. Never inside a sentence: then the cut stays where it was."""
+    pos = 0
+    for i, s in enumerate(shots):
+        nxt = shots[i + 1].get("into", "cut") if i + 1 < len(shots) else None
+        if i and s.get("into") == "dissolve":
+            pos -= D
+        speed, c = s.get("speed", 1), clips[s["clip"]]
+        goal = end = pos + round((s["out"] - s["in"]) / speed * fps)
+        talk = [] if s.get("mute") or speed < SLOWEST_SOUND else [(b + BEFORE, e - AFTER) for b, e, _ in c["speech"]]
+        spoken = any(b < s["out"] and e > s["in"] for b, e in talk)
+        half = D / 2 if nxt == "dissolve" else 0                        # the middle of a dissolve falls on the beat
+        marks = [round(t * fps + half) for t in grid]
+        if s.get("beats"):
+            first = min(range(len(grid)), key=lambda k: abs(grid[k] * fps - pos))
+            goal = marks[min(first + s["beats"], len(marks) - 1)]
+        if nxt is not None or s.get("beats"):
+            good = []
+            for f in marks:
+                out = s["in"] + (f - pos) / fps * speed
+                if (f - pos >= .4 * fps and out <= c["seconds"] and not any(b < out < e for b, e in talk)
+                        and (s.get("beats") or not spoken or out >= s["out"] - .05)):
+                    good.append(f)
+            f = min(good, key=lambda f: abs(f - goal), default=None)
+            if f is not None and abs(f - goal) <= 1.5 * fps:
+                end = f
+                s["out"] = round(s["in"] + (f - pos) / fps * speed, 4)
+            if f is None or abs(f - goal) > 1.5 * fps or (s.get("beats") and f != goal):
+                print(f"shot {i + 1}: " + ("not the beats you asked for" if end == f else "its cut is not on a beat") + " (speech or the end of the clip)")
+        pos = end
+
+
+def frame_faces(s, c, W, H, cinema=False):
+    """Film and clip have different shapes: fill the film around the faces if they all fit, otherwise show the whole picture.
+    In the cinema style the wide picture stays wide, on black, trimmed around the faces."""
+    if "fill" in s or .7 < (c["w"] / c["h"]) / (W / H) < 1.35 or c["w"] / c["h"] < W / H:
+        return
+    at = [x["at"] for x in c["track"][int(s["in"] * 2):math.ceil(s["out"] * 2)] if x.get("at")]
+    if cinema:
+        s["picture"] = min(PICTURE, c["w"] / c["h"])
+    share = c["h"] * (s.get("picture") or W / H) / c["w"] / s.get("zoom", 1)                  # how much of the clip's width the film can show
+    if at:
+        a, b = min(x[0] for x in at), max(x[1] for x in at)
+        if b - a <= share * .95 and share < 1:
+            s["fill"] = not cinema
+            s.setdefault("x", round(max(-1, min(1, 2 * ((a + b) / 2 - share / 2) / (1 - share) - 1)), 3))
+
+
+def warnings(shots, clips, fps, W, H):
+    """Things that are allowed but worth a second look."""
+    for i, s in enumerate(shots):
+        c, n, speed = clips[s["clip"]], i + 1, s.get("speed", 1)
+        if i:
+            p = clips[shots[i - 1]["clip"]]
+            days = (dt.date.fromisoformat(p["date"][:10]) - dt.date.fromisoformat(c["date"][:10])).days
+            if days > 0:
+                sure = "" if "unreliable" not in p["date_from"] + c["date_from"] else ", but a date is unreliable"
+                print(f"shot {n}: goes back {days} day{'s' * (days > 1)} in time{sure}")
+        if speed < 1 and c["fps"] * speed < fps - .5:
+            print(f"shot {n}: {c['fps']:g} fps slowed to {speed} may stutter")
+        big = (max if s.get("fill") else min)(W / c["w"], H / c["h"]) * s.get("zoom", 1)
+        if big > 1.5:
+            print(f"shot {n}: enlarged {big:.1f} times, may look soft")
 
 
 def check_story(st, clips):
-    errs = []
+    errs, shortest = [], STYLES.get(st.get("style"), STYLES["real"])["shortest"]
     if not st.get("shots"):
         errs.append("the story has no shots")
     for i, s in enumerate(st.get("shots", []), 1):
@@ -456,30 +620,59 @@ def check_story(st, clips):
             errs.append(f"shot {i}: no clip called {s.get('clip')}")
         elif not 0 <= s["in"] < s["out"] <= c["seconds"] + .05:
             errs.append(f"shot {i}: {s['in']}-{s['out']} is outside {s['clip']} ({c['seconds']} s)")
-        elif (s["out"] - s["in"]) / s.get("speed", 1) < 1:
-            errs.append(f"shot {i}: shorter than a second")
+        elif (s["out"] - s["in"]) / s.get("speed", 1) < shortest:
+            errs.append(f"shot {i}: shorter than {shortest} seconds")
         if s.get("into", "cut") not in ("cut", "dissolve", "black"):
             errs.append(f"shot {i}: into must be cut, dissolve or black")
+        if not 1 <= s.get("push", 1) <= 1.2:
+            errs.append(f"shot {i}: push must be between 1 and 1.2")
     for i, s in enumerate(st.get("sounds", []), 1):
         c = clips.get(s.get("clip"))
         if not c or c["a"] is None or not 0 <= s["in"] < s["out"] <= c["seconds"] + .05:
             errs.append(f"sound {i}: check the clip and its times")
-    if st.get("look", "soft") not in LOOKS:
-        errs.append(f"look must be one of {', '.join(LOOKS)}")
+    for key, allowed in (("look", LOOKS), ("style", STYLES), ("format", SIZES), ("title_place", PLACES), ("hook_place", PLACES)):
+        if key in st and st[key] not in allowed:
+            errs.append(f"{key} must be one of {', '.join(allowed)}")
+    if st.get("style") == "cinema" and not st.get("music"):
+        errs.append("the cinema style needs a song: music.file")
+    if st.get("hook") and st.get("title") and text_shot(st) == 0:
+        errs.append("the hook and the title are both on shot 1")
     if st.get("music") and not Path(st["music"]["file"]).exists():
         errs.append("the music file is missing")
     if errs:
         sys.exit("story.json needs fixing:\n  " + "\n  ".join(errs))
 
 
-def title_card(st, W, H, path):
+PLACES = {"top": .12, "middle": .5, "bottom": .86}
+
+
+def text_shot(st):
+    """Which shot carries the title, from 0. In the story 1 is the first shot and -1 the last."""
+    n = st.get("title_on", STYLES[st.get("style", "real")]["title_on"])
+    return n - 1 if n > 0 else len(st["shots"]) + n
+
+
+def title_card(W, H, path, text, under="", place="middle", size=.085):
+    """White letters with a soft shadow. Long lines are split in two, then made smaller, so nothing leaves the frame."""
     from PIL import Image, ImageDraw, ImageFilter
     im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    big, small = font(round(H * .085)), font(round(H * .036))
-    for blur, colour in ((H / 90, (0, 0, 0, 170)), (0, (255, 255, 255, 255))):
+    short, d = min(W, H), ImageDraw.Draw(im)
+    lines = []
+    for t, k in ((text, size), (under, .036)):
+        px, words = round(short * k), t.split()
+        rows = [t] if t else []
+        if t and d.textlength(t, font=font(px)) > W * .86 and len(words) > 1:
+            cut = min(range(1, len(words)), key=lambda c: abs(len(" ".join(words[:c])) - len(t) / 2))
+            rows = [" ".join(words[:cut]), " ".join(words[cut:])]
+        while rows and max(d.textlength(x, font=font(px)) for x in rows) > W * .86:
+            px = int(px * .95)
+        lines += [(x, px) for x in rows]
+    for blur, colour in ((short / 90, (0, 0, 0, 170)), (0, (255, 255, 255, 255))):
         d = ImageDraw.Draw(im)
-        d.text((W / 2, H * .47), st["title"], font=big, fill=colour, anchor="mm")
-        d.text((W / 2, H * .56), st.get("subtitle", ""), font=small, fill=colour, anchor="mm")
+        y = H * PLACES[place] - sum(px * 1.35 for _, px in lines) / 2
+        for x, px in lines:
+            d.text((W / 2, y + px * .675), x, font=font(px), fill=colour, anchor="mm")
+            y += px * 1.35
         if blur:
             im = im.filter(ImageFilter.GaussianBlur(blur))
     im.save(path)
@@ -487,7 +680,7 @@ def title_card(st, W, H, path):
 
 def shot_video(job):
     """One shot, cut from the original, in the film's size, rate and colour."""
-    i, s, c, src, nf, W, H, fps, look_, tmp, fin, fout, title = job
+    i, s, c, src, nf, W, H, fps, look_, tmp, fin, fout, title, last = job
     out = tmp / f"shot_{i:03d}.mp4"
     sec, speed = nf / fps, s.get("speed", 1)
     take = min(sec * speed + .2, c["seconds"] - s["in"])
@@ -499,21 +692,40 @@ def shot_video(job):
     if speed != 1:
         pre.append(f"setpts=PTS/{speed}")
     z = s.get("zoom", 1)
-    if z > 1:  # x, y: -1 left/top .. 1 right/bottom
+    shape = W / H if s.get("fill") else s.get("picture")
+    if shape:  # cut to the film's shape, or the picture's, around x, y
+        cw, ch = (int(min(a, b) / z / 2) * 2 for a, b in ((c["w"], c["h"] * shape), (c["h"], c["w"] / shape)))
+        pre.append(f"crop={cw}:{ch}:(iw-ow)*{(s.get('x', 0) + 1) / 2}:(ih-oh)*{(s.get('y', 0) + 1) / 2}")
+    elif z > 1:  # x, y: -1 left/top .. 1 right/bottom
         pre.append(f"crop=iw/{z}:ih/{z}:(iw-ow)*{(s.get('x', 0) + 1) / 2}:(ih-oh)*{(s.get('y', 0) + 1) / 2}")
     fit = f"scale={W}:{H}:force_original_aspect_ratio="
     ratio = (c["w"] / c["h"]) / (W / H)
-    if .7 < ratio < 1.35:      # close to the film's shape: fill it
+    if s.get("fill") or .7 < ratio < 1.35:      # close to the film's shape: fill it
         g = ",".join([*pre, f"{fit}increase:flags=lanczos", f"crop={W}:{H}", *to_sdr(c)])
+    elif s.get("picture"):
+        g = ",".join([*pre, f"{fit}decrease:flags=lanczos", *to_sdr(c), f"pad={W}:{H}:(ow-iw)/2:(oh-ih)/2"])
     else:                      # vertical clip: whole picture over a soft, dark copy of itself
         g = (",".join([*pre, f"{fit}decrease:flags=lanczos", *to_sdr(c)]) + ",split[f][b];"
              f"[b]scale={W // 8 * 2}:{H // 8 * 2}:force_original_aspect_ratio=increase,crop={W // 8 * 2}:{H // 8 * 2},gblur=12,"
              f"eq=brightness=-0.12,scale={W}:{H}[bb];[bb][f]overlay=(W-w)/2:(H-h)/2")
-    tail = [f"fps={fps}", *LOOKS[look_], "tpad=stop_mode=clone:stop_duration=1", "setsar=1", "format=yuv420p"]
+    move = []
+    if s.get("push", 1) > 1:                                # a slow move towards x, y; perspective keeps it free of pixel steps
+        k = f"(1-1/(1+{s['push'] - 1:.4f}*min(on/{nf},1)))"
+        l, t = (f"*{(s.get(a, 0) + 1) / 2}" for a in "xy")
+        r_, b = (f"*{1 - (s.get(a, 0) + 1) / 2}" for a in "xy")
+        move = [f"perspective=x0='W*{k}{l}':y0='H*{k}{t}':x1='W-W*{k}{r_}':y1='H*{k}{t}':x2='W*{k}{l}':y2='H-H*{k}{b}'"
+                f":x3='W-W*{k}{r_}':y3='H-H*{k}{b}':eval=frame:interpolation=cubic"]
+    tail = [f"fps={fps}", *move, *LOOKS[look_], "tpad=stop_mode=clone:stop_duration=1", "setsar=1", "format=yuv420p"]
     inputs = []
     if title:
-        inputs = ["-loop", "1", "-framerate", str(fps), "-t", "4.6", "-i", title]
-        g += "," + ",".join(tail) + "[m];[1:v]format=rgba,fade=in:st=0.6:d=0.8:alpha=1,fade=out:st=3.6:d=0.9:alpha=1[t];[m][t]overlay=eof_action=pass"
+        if last:                                            # let the last picture breathe, then the title stays until it fades
+            wait, ease, leave, show = max(.15, sec - 3.4), .6, "", sec
+        else:                                               # a short shot gets a shorter title, never one cut off
+            show = min(4.6, sec - fout)
+            wait, ease = (.6, .8) if show > 4 else (.15, .4)
+            leave = f",fade=out:st={show - ease - .15:.3f}:d={ease}:alpha=1"
+        inputs = ["-loop", "1", "-framerate", str(fps), "-t", f"{show:.3f}", "-i", title]
+        g += "," + ",".join(tail) + f"[m];[1:v]format=rgba,fade=in:st={wait}:d={ease}:alpha=1{leave}[t];[m][t]overlay=eof_action=pass"
         tail = []
     if fin:
         tail.append(f"fade=in:d={fin}")
@@ -526,19 +738,20 @@ def shot_video(job):
     return out
 
 
-def shot_sound(mix, src, c, start, end, at, gain, lead, tail, level=True):
+def shot_sound(mix, src, c, start, end, at, gain, lead, tail, speed=1, clean=False):
     """Lay a stretch of a clip's sound on the film. lead/tail let it start before or outlast its picture."""
     import numpy as np
     if c["a"] is None:
         return
-    lead, tail = min(lead, start, at), min(tail, max(0, c["seconds"] - end))
-    x = audio(src, c["a"], start - lead, end - start + lead + tail).copy()
+    lead, tail = min(lead, start / speed, at), min(tail, max(0, c["seconds"] - end) / speed)
+    x = audio(src, c["a"], start - lead * speed, end - start + (lead + tail) * speed, 
+              af=",".join((["highpass=f=80"] if clean else []) + ([f"atempo={speed}"] if speed != 1 else []))).copy()
     if not len(x):
         return
-    if level:  # halfway towards a common level, so quiet clips are not lost and loud ones do not jump out
-        rms = 20 * math.log10(float(np.sqrt((x ** 2).mean())) + 1e-6)
-        if rms > -60:
-            gain += max(-6, min(6, (-24 - rms) / 2))
+    # halfway towards a common level, so quiet clips are not lost and loud ones do not jump out
+    rms = 20 * math.log10(float(np.sqrt((x ** 2).mean())) + 1e-6)
+    if rms > -60:
+        gain += max(-6, min(6, (-24 - rms) / 2))
     x *= 10 ** (gain / 20)
     for n, side in ((int(max(.03, lead * 2) * RATE), 0), (int(max(.03, tail * 2) * RATE), 1)):
         n = min(n, len(x) // 2)
@@ -552,19 +765,34 @@ def shot_sound(mix, src, c, start, end, at, gain, lead, tail, level=True):
     mix[p:p + len(x)] += x
 
 
+def load_story(path):
+    """story.json as Claude, Muse or a person wrote it: code fences and Notepad's hidden first character don't matter."""
+    text = Path(path).read_text("utf-8-sig")
+    try:
+        st = json.loads(text[text.index("{"):text.rindex("}") + 1])
+    except ValueError as e:
+        sys.exit(f"{Path(path).name} is not a complete story: {e}")
+    if st.get("music") and (Path(path).parent / st["music"]["file"]).exists():
+        st["music"]["file"] = str(Path(path).parent / st["music"]["file"])
+    return st
+
+
 def render(a):
     import numpy as np
     inbox, clips, moments = load_catalog(a.work)
-    st = json.loads(Path(a.story).read_text("utf-8"))
+    st = load_story(a.story)
     for i, s in enumerate(st.get("shots", [])):           # {"m": 12} is shortlisted moment 12; anything written beside it wins
         if "m" in s:
-            if not 0 < s["m"] <= len(moments):
+            if s["m"] not in moments:
                 sys.exit(f"shot {i + 1}: there is no moment {s['m']}")
-            m = moments[s["m"] - 1]
+            m = moments[s["m"]]
             st["shots"][i] = {**{k: m[k] for k in ("clip", "in", "out", "steady", "voice")}, **s}
     check_story(st, clips)
     shots = st["shots"]
-    W, H = (1280, 720) if a.preview else (1920, 1080)
+    W, H = SIZES[st.get("format", "horizontal")]
+    style = {**STYLES[st.get("style", "real")], **st}
+    for s in shots:
+        frame_faces(s, clips[s["clip"]], W, H, st.get("style") == "cinema")
     fps = st.get("fps")
     if not fps:  # the rate most of the chosen footage was filmed at, so the least is converted
         votes = {}
@@ -573,15 +801,30 @@ def render(a):
             r = 25 if abs(f / 25 - round(f / 25)) < .02 else 24 if abs(f - 24) < .1 else 30
             votes[r] = votes.get(r, 0) + s["out"] - s["in"]
         fps = max(votes, key=votes.get)
+    warnings(shots, clips, fps, W, H)
+    if a.preview:
+        W, H = W * 2 // 3, H * 2 // 3
     tmp = Path(a.work).resolve() / ("preview" if a.preview else "final")
     shutil.rmtree(tmp, ignore_errors=True)
     tmp.mkdir(parents=True)
     D = round(.8 * fps)                                   # dissolve, in frames
     end_fade = st.get("end_fade", 1.5)
-    title = None
+    m = st.get("music")
+    if m and st.get("style") == "cinema":
+        grid = beats(m["file"], m.get("from", 0), sum(s["out"] - s["in"] for s in shots) * 1.3 + 20, m.get("bpm"))
+        grid = [t + m.get("at", 0) for t in grid]
+        if len(grid) > 8:
+            print(f"music: {60 * (len(grid) - 1) / (grid[-1] - grid[0]):.0f} beats a minute")
+            on_beat(shots, clips, grid, fps, D)
+        else:
+            print("music: no beat found, cuts stay where they were")
+    texts = {}
+    if st.get("hook"):
+        texts[0] = tmp / "hook.png"
+        title_card(W, H, texts[0], st["hook"], place=st.get("hook_place", "top"), size=.058)
     if st.get("title"):
-        title = tmp / "title.png"
-        title_card(st, W, H, title)
+        texts[text_shot(st)] = tmp / "title.png"
+        title_card(W, H, tmp / "title.png", st["title"], st.get("subtitle", ""), style["title_place"], style["title_size"])
 
     jobs, at, pos = [], [], 0
     for i, s in enumerate(shots):
@@ -593,10 +836,10 @@ def render(a):
         at.append(pos)
         pos += nf
         c = clips[s["clip"]]
-        jobs.append((i, s, c, inbox / s["clip"], nf, W, H, fps, st.get("look", "soft"), tmp,
+        jobs.append((i, s, c, inbox / s["clip"], nf, W, H, fps, style["look"], tmp,
                      .6 if i == 0 or into == "black" else 0,
                      end_fade if nxt is None else .6 if nxt == "black" else 0,
-                     title if i == st.get("title_on", 1) - 1 else None))
+                     texts.get(i), nxt is None))
     total = pos / fps
     with ThreadPoolExecutor(2) as ex:
         parts = list(ex.map(shot_video, jobs))
@@ -604,24 +847,30 @@ def render(a):
     mix = np.zeros((round(total * RATE), 2), np.float32)
     voice = np.zeros(len(mix), np.float32)
     for (i, s, c, src, nf, *_), p in zip(jobs, at):
-        if s.get("speed", 1) == 1 and not s.get("mute"):
+        speed = s.get("speed", 1)
+        if speed >= SLOWEST_SOUND and not s.get("mute"):
             half = .4 if s.get("into") == "dissolve" else .12
-            shot_sound(mix, src, c, s["in"], s["in"] + nf / fps, p / fps, s.get("gain", 0), s.get("lead", half), s.get("tail", .12))
+            shot_sound(mix, src, c, s["in"], s["in"] + nf / fps * speed, p / fps,
+                       s.get("gain", 0 if s.get("voice") else style["gain"]), s.get("lead", half), s.get("tail", .12 if s.get("voice") else style["tail"]), speed, bool(m))
             if s.get("voice"):
                 voice[int(p / fps * RATE):int((p + nf) / fps * RATE)] = 1
     for s in st.get("sounds", []):
         shot_sound(mix, inbox / s["clip"], clips[s["clip"]], s["in"], s["out"], s["at"], s.get("gain", 0), .4, .4)
         voice[int(s["at"] * RATE):int((s["at"] + s["out"] - s["in"]) * RATE)] = 1
-    m = st.get("music")
     if m:
-        x = audio(m["file"], 0, m.get("from", 0), total)[:len(mix)].copy()
+        p0 = int(m.get("at", 0) * RATE)                   # the song may come in after a few seconds of real sound
+        x = audio(m["file"], 0, m.get("from", 0), total)[:max(0, len(mix) - p0)].copy()
+        if not len(x):
+            sys.exit("the music starts after the end of the film")
         rms = 20 * math.log10(float(np.sqrt((x ** 2).mean())) + 1e-6)
-        # lower the music 12 dB under voices, easing over about a second
-        env = np.interp(np.arange(len(x)), np.arange(0, len(mix), RATE // 100),
+        if len(x) < len(mix) - p0 - RATE:
+            print(f"the song ends at {clock((p0 + len(x)) / RATE)}, before the film")
+        # lower the music under voices, easing over about a second
+        env = np.interp(np.arange(p0, p0 + len(x)), np.arange(0, len(mix), RATE // 100),
                         np.convolve(np.pad(voice[::RATE // 100], 50, "edge"), np.ones(101) / 101, "valid"))
-        db = m.get("level", -26) - rms - 12 * env
-        fade = np.minimum(1, np.minimum(np.arange(len(x)) / RATE / 1.0, (len(x) - np.arange(len(x))) / RATE / 3.0))
-        mix[:len(x)] += x * (10 ** (db / 20) * fade)[:, None].astype(np.float32)
+        db = m.get("level", style["level"]) - rms - m.get("duck", style["duck"]) * env
+        fade = np.minimum(1, np.minimum(np.arange(len(x)) / RATE / (.3 if p0 else 1.0), (len(x) - np.arange(len(x))) / RATE / 3.0))
+        mix[p0:p0 + len(x)] += x * (10 ** (db / 20) * fade)[:, None].astype(np.float32)
     n = min(len(mix), int(max(.1, end_fade) * RATE))
     mix[-n:] *= np.linspace(1, 0, n)[:, None]
     (tmp / "mix.f32").write_bytes(mix.tobytes())
@@ -683,6 +932,44 @@ def review(out, total, starts, shots, work):
     print("start and end of every shot ->", work / "film.jpg")
 
 
+# ---------------------------------------------------------------- go: the same steps by double click, with any AI as director
+
+def go(a):
+    root = Path(a.studio)
+    events = sorted((d for d in (root / "1 Inbox").iterdir() if d.is_dir()), key=lambda d: -d.stat().st_mtime)
+    if not events:
+        sys.exit("Put the clips of one event in a folder inside '1 Inbox', then start again.")
+    for i, d in enumerate(events, 1):
+        print(f"  {i}  {d.name}")
+    pick = input(f"Which event? [1] ").strip() or "1"
+    if not pick.isdigit() or not 0 < int(pick) <= len(events):
+        sys.exit("There is no event with that number.")
+    inbox = events[int(pick) - 1]
+    work = root / "9 Studio files" / inbox.name
+    show = getattr(os, "startfile", lambda x: print("open", x))
+    if not (work / "shortlist.md").exists() or input("New clips since last time? y/n [n] ").strip().lower() == "y":
+        scan(argparse.Namespace(inbox=inbox, work=work, lang="it", no_speech=False, limit=40, overview=False))
+    stories = sorted(work.glob("story*.json*"), key=lambda f: -f.stat().st_mtime)
+    if not stories:
+        print("\nNow the story. Choose your director:\n"
+              "  Claude: write 'new videos' in a chat. It does the rest.\n"
+              "  Muse:   give it shortlist.md and the pictures in 'sheets'. Save its answer in this folder as story.json,\n"
+              "          then start this again.")
+        return show(str(work))
+    st = load_story(stories[0])
+    print(f"\nStory: {stories[0].name}, {len(st.get('shots', []))} shots")
+    preview = work / "preview.mp4"
+    render(argparse.Namespace(story=stories[0], work=work, out=preview, preview=True))
+    show(str(preview))
+    if input("Make the finished film? y/n [n] ").strip().lower() == "y":
+        name = re.sub(r'[<>:"/\\|?*]', "", st.get("title") or inbox.name).strip()
+        out, n = root / "2 Films" / f"{dt.date.today()} {name}.mp4", 2
+        while out.exists():                                 # never over an earlier film
+            out, n = out.with_name(f"{dt.date.today()} {name} {n}.mp4"), n + 1
+        render(argparse.Namespace(story=stories[0], work=work, out=out, preview=False))
+        show(str(out.parent))
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -695,6 +982,7 @@ def main():
     q = s.add_parser("look"); q.add_argument("stretch", nargs="+"); q.add_argument("--work", required=True); q.set_defaults(f=look)
     q = s.add_parser("render"); q.add_argument("story"); q.add_argument("--work", required=True)
     q.add_argument("--out", required=True); q.add_argument("--preview", action="store_true"); q.set_defaults(f=render)
+    q = s.add_parser("go"); q.add_argument("studio"); q.set_defaults(f=go)
     a = p.parse_args()
     a.f(a)
 

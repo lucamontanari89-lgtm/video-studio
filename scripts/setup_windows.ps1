@@ -33,6 +33,14 @@ set "PATH=%~dp0ffmpeg\bin;%PATH%"
 "%~dp0venv\Scripts\python.exe" "%~dp0video_story.py" %*
 "@ | Set-Content "$Tools\video-story.cmd" -Encoding ascii
 
+# for a double click: choose an event, then Claude or Muse as director
+@"
+@echo off
+cd /d "%~dp0"
+call "9 Studio files\tools\video-story.cmd" go .
+pause
+"@ | Set-Content "$Root\Video Studio.cmd" -Encoding ascii
+
 $env:UV_PYTHON_INSTALL_DIR = "$Tools\python"
 $env:UV_CACHE_DIR = "$Tools\temp\uv"
 if (-not (Test-Path "$Tools\venv\Scripts\python.exe")) {

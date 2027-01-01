@@ -1,0 +1,232 @@
+"""python -m unittest discover tests     (needs ffmpeg and the packages in video_story.PACKAGES; about half a minute)"""
+import contextlib, io, json, subprocess, sys, tempfile, types, unittest, unittest.mock
+from datetime import datetime
+from pathlib import Path
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
+import video_story as v
+
+
+def clip(name="a", seconds=60, speech=(), loud=(), w=1920, h=1080, fps=25, date="2026-06-01T10:00:00", at=None, **kw):
+    rows = [{"sharp": 100, "light": 100, "faces": 1 if at else 0, "face": .3 if at else 0, "at": at, "shake": .1, "print": i * 7919}
+            for i in range(int(seconds * 2))]
+    return {"clip": name, "seconds": seconds, "track": rows, "speech": list(speech), "loud": list(loud), "date": date,
+            "date_from": "file name", "w": w, "h": h, "fps": fps, "a": 1, **kw}
+
+
+def said(f, *a):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        r = f(*a)
+    return r, out.getvalue()
+
+
+class Dates(unittest.TestCase):
+    def test_osmo_and_iphone(self):
+        self.assertEqual(v.when(Path("DJI_20260601101112_0001_D.MP4"), {}), (datetime(2026, 6, 1, 10, 11, 12), "file name"))
+        tags = {"com.apple.quicktime.creationdate": "2026-06-01T10:11:12+02:00"}
+        self.assertEqual(v.when(Path("IMG_1.MOV"), tags), (datetime(2026, 6, 1, 10, 11, 12), "phone clock"))
+
+
+class Shortlist(unittest.TestCase):
+    def test_talk_without_pauses_does_not_swallow_the_clip(self):
+        talk = [(max(0, t - .35), t + 3.2, "x") for t in np.arange(0, 118, 3.45)]
+        moments = v.shortlist([clip(seconds=120, speech=talk)], 40)[0]
+        self.assertGreater(len(moments), 1)
+        for m in moments:
+            self.assertLess(m["out"] - m["in"], 12)
+        for a, b in zip(moments, moments[1:]):
+            self.assertLessEqual(a["out"], b["in"])
+
+    def test_sentence_at_the_edge_is_kept_whole(self):
+        c = clip(seconds=6, speech=[(0, 5.5, "ciao")])
+        m = v.shortlist([c], 40)[0][0]
+        self.assertEqual((m["in"], m["out"]), (0, 5.5))
+
+    def test_long_noisy_clip_keeps_a_quiet_moment(self):
+        talk = [(t, t + 4, "x") for t in range(0, 40, 5)]
+        moments = v.shortlist([clip(seconds=60, speech=talk, loud=[5, 20, 35])], 40)[0]
+        self.assertTrue(any(m["quiet"] for m in moments))
+
+    def test_limit_keeps_one_moment_of_every_clip_in_date_order(self):
+        cs = [clip(f"c{i}", 120, date=f"2026-06-{i + 1:02d}T10:00:00") for i in range(5)]
+        m = v.shortlist(cs, 6)[0]
+        self.assertEqual(len(m), 6)
+        self.assertEqual({x["clip"] for x in m}, {c["clip"] for c in cs})
+        self.assertEqual([x["date"] for x in m], sorted(x["date"] for x in m))
+
+    def test_numbers_survive_a_new_scan(self):
+        a, b, c = ({"clip": x, "in": 0, "out": 4} for x in "abc")
+        v.number([a, b], [])
+        again = [dict(c), {"clip": "b", "in": 0, "out": 4}]
+        retired = v.number(again, [a, b])
+        self.assertEqual([m["n"] for m in again], [3, 2])
+        self.assertEqual([m["n"] for m in retired], [1])
+
+
+class Cutting(unittest.TestCase):
+    grid = [i * 60 / 108 for i in range(200)]
+
+    def starts(self, shots, clips, fps=25):
+        v.on_beat(shots, clips, self.grid, fps, 20)
+        t, out = 0, []
+        for s in shots:
+            t += round((s["out"] - s["in"]) / s.get("speed", 1) * fps) / fps
+            out.append(t)
+        return out
+
+    def test_cuts_fall_on_the_beat_and_do_not_drift(self):
+        clips = {"a": clip()}
+        shots = [{"clip": "a", "in": 1, "out": 5} for _ in range(12)] + [{"clip": "a", "in": 10, "out": 14, "speed": .9}]
+        for t in self.starts(shots, clips)[:-1]:
+            self.assertLess(min(abs(t - g) for g in self.grid), .021)
+
+    def test_beats_are_counted(self):
+        shots = [{"clip": "a", "in": 1, "out": 3, "beats": 8}, {"clip": "a", "in": 1, "out": 5}]
+        self.assertAlmostEqual(self.starts(shots, {"a": clip()})[0], self.grid[8], delta=.021)
+
+    def test_a_sentence_is_never_cut(self):
+        clips = {"a": clip(speech=[(.65, 9.2, "a long sentence")])}             # spoken from 1 to 9
+        shots = [{"clip": "a", "in": 1, "out": 9.2}, {"clip": "a", "in": 20, "out": 24}]
+        said(self.starts, shots, clips)
+        self.assertGreaterEqual(shots[0]["out"], 9)
+        shots = [{"clip": "a", "in": 1, "out": 5, "beats": 7}, {"clip": "a", "in": 20, "out": 24}]
+        _, out = said(self.starts, shots, clips)
+        self.assertEqual(shots[0]["out"], 5)
+        self.assertIn("shot 1", out)
+
+    def test_going_back_in_time_is_reported(self):
+        clips = {"a": clip("a"), "b": clip("b", date="2026-05-20T10:00:00")}
+        _, out = said(v.warnings, [{"clip": "a", "in": 0, "out": 3}, {"clip": "b", "in": 0, "out": 3}], clips, 25, 1920, 1080)
+        self.assertIn("shot 2: goes back 12 days", out)
+
+    def test_vertical_film_follows_faces(self):
+        s = {"clip": "a", "in": 0, "out": 4}
+        v.frame_faces(s, clip(at=[.6, .8]), 1080, 1920)
+        self.assertTrue(s["fill"])
+        share = 1080 * 1080 / 1920 / 1920
+        left = (s["x"] + 1) / 2 * (1 - share)
+        self.assertLessEqual(left, .6)
+        self.assertGreaterEqual(left + share, .8)
+        s = {"clip": "a", "in": 0, "out": 4}
+        v.frame_faces(s, clip(at=[.1, .9]), 1080, 1920)                         # too far apart: show everything
+        self.assertNotIn("fill", s)
+
+    def test_cinema_keeps_wide_pictures_wide(self):
+        s = {"clip": "a", "in": 0, "out": 4}
+        v.frame_faces(s, clip(at=[.7, .95]), 1080, 1920, True)
+        self.assertEqual(s["picture"], 1.5)
+        self.assertFalse(s["fill"])
+        self.assertEqual(s["x"], 1)                                             # trimmed on the side without faces
+
+    def test_mistakes_are_named(self):
+        st = {"style": "cinema", "hook": "a", "title": "b", "shots": [{"clip": "a", "in": 0, "out": 99}]}
+        with self.assertRaises(SystemExit) as e:
+            v.check_story(st, {"a": clip()})
+        for word in ("outside", "needs a song", "both on shot 1"):
+            self.assertIn(word, str(e.exception))
+
+
+class Story(unittest.TestCase):
+    def test_story_written_by_any_ai(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "song.mp3").write_bytes(b"x")
+            f = Path(d) / "story.json"
+            f.write_text('\ufeffEcco la storia:\n```json\n{"music": {"file": "song.mp3"}, "shots": [{"m": 1}]}\n```\n', "utf-8")
+            st = v.load_story(f)
+            self.assertEqual(st["shots"], [{"m": 1}])
+            self.assertEqual(st["music"]["file"], str(Path(d) / "song.mp3"))
+            f.write_text('{"shots": [', "utf-8")
+            with self.assertRaises(SystemExit):
+                v.load_story(f)
+
+
+class Film(unittest.TestCase):
+    """The real thing, on made-up clips."""
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.dir = d = Path(cls.tmp.name)
+        (d / "in").mkdir()
+        for name, size, hz in (("DJI_20260601100000_A.MP4", "1280x720", 300), ("DJI_20260602100000_B.MP4", "1280x720", 400),
+                               ("DJI_20260603100000_C.MP4", "720x1280", 500)):
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"testsrc2=s={size}:r=25:d=12", "-f", "lavfi", "-i", f"sine={hz}:d=12",
+                            "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", str(d / "in" / name)], check=True)
+        cls.true = np.arange(.3, 60, 60 / 108)                                 # a song at 108 beats a minute: thumps over a chord
+        rate, rng = 44100, np.random.default_rng(1)
+        t = np.arange(60 * rate) / rate
+        x = .05 * sum(np.sin(2 * np.pi * f * t) for f in (220, 277, 330)) + .01 * rng.standard_normal(len(t))
+        for k, b in enumerate(cls.true):
+            i, n = int(b * rate), rate // 8
+            x[i:i + n] += (.6 if k % 2 == 0 else .35) * (np.sin(2 * np.pi * 70 * t[:n]) * np.exp(-t[:n] * 30))[:len(x) - i]
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "f32le", "-ar", str(rate), "-ac", "1", "-i", "-", str(d / "song.wav")],
+                       input=x.astype(np.float32).tobytes(), check=True)
+        cls.heard = []
+        cls.real = v.speech
+        v.speech = lambda p, s, l: (cls.heard.append(p.name), [(1, 3, "ciao")])[1]
+        scan = dict(inbox=str(d / "in"), work=str(d / "w"), lang="it", limit=40, overview=False)
+        said(v.scan, types.SimpleNamespace(no_speech=True, **scan))
+        said(v.scan, types.SimpleNamespace(no_speech=False, **scan))
+        cls.first = len(cls.heard)
+
+    @classmethod
+    def tearDownClass(cls):
+        v.speech = cls.real
+        cls.tmp.cleanup()
+
+    def film(self, **st):
+        (self.dir / "s.json").write_text(json.dumps(st))
+        out = self.dir / "f.mp4"
+        _, text = said(v.render, types.SimpleNamespace(work=str(self.dir / "w"), story=str(self.dir / "s.json"), out=str(out), preview=True))
+        return out, v.probe(out), text
+
+    def test_speech_is_heard_after_a_scan_without_it(self):
+        self.assertEqual(self.first, 3)
+
+    def test_beats_are_found(self):
+        got = np.array(v.beats(self.dir / "song.wav", 0, 50))
+        self.assertAlmostEqual(60 * (len(got) - 1) / (got[-1] - got[0]), 108, delta=1)
+        off = [min(abs(self.true - g)) for g in got]
+        self.assertLess(np.median(off), .03)
+
+    def test_plain_film_fades_its_title_on_a_short_shot(self):
+        out, info, text = self.film(title="Prova", shots=[{"clip": "DJI_20260601100000_A.MP4", "in": 4, "out": 7},
+                                                         {"clip": "DJI_20260602100000_B.MP4", "in": 4, "out": 7, "into": "dissolve"}])
+        self.assertIn("length as planned", text)
+        self.assertEqual((info["w"], info["h"]), (1280, 720))
+        white = [(v.grab(out, info, t, 1280)[300:420, 480:800].min(2) > 245).sum() for t in (1.4, 2.96)]
+        self.assertGreater(white[0], white[1] + 300)
+
+    def test_double_click_from_scan_to_film(self):
+        d = self.dir / "studio"
+        (d / "1 Inbox" / "festa").mkdir(parents=True)
+        (d / "1 Inbox" / "festa" / "DJI_20260601100000_A.MP4").write_bytes((self.dir / "in" / "DJI_20260601100000_A.MP4").read_bytes())
+        with unittest.mock.patch("builtins.input", side_effect=["1"]):
+            _, text = said(v.go, types.SimpleNamespace(studio=str(d)))
+        self.assertIn("Muse", text)
+        (d / "9 Studio files" / "festa" / "story.json").write_text('{"title": "Festa: 1", "shots": [{"m": 1}]}')
+        with unittest.mock.patch("builtins.input", side_effect=["1", "n", "y", "1", "n", "y"]):
+            said(v.go, types.SimpleNamespace(studio=str(d)))
+            said(v.go, types.SimpleNamespace(studio=str(d)))
+        self.assertEqual(len(list((d / "2 Films").glob("*Festa 1*.mp4"))), 2)       # the second never replaces the first
+
+    def test_cinema_film(self):
+        out, info, text = self.film(style="cinema", format="vertical", hook="Un giorno qualunque", title="Prova",
+                                    music={"file": str(self.dir / "song.wav"), "at": 2},
+                                    shots=[{"clip": "DJI_20260601100000_A.MP4", "in": 4, "out": 8, "push": 1.06, "fill": True, "x": .4},
+                                           {"clip": "DJI_20260602100000_B.MP4", "in": 4, "out": 8, "beats": 6},
+                                           {"clip": "DJI_20260603100000_C.MP4", "in": 4, "out": 9, "speed": .9}])
+        self.assertIn("length as planned", text)
+        self.assertIn("108 beats", text)
+        self.assertEqual((info["w"], info["h"]), (720, 1280))
+        tail = v.audio(out, info["a"], info["seconds"] - 4, 2)
+        spectrum = np.abs(np.fft.rfft(tail[:, 0]))
+        hz = np.fft.rfftfreq(len(tail), 1 / v.RATE)
+        near = lambda f: spectrum[abs(hz - f) < 4].max()
+        self.assertGreater(near(500), 5 * near(450))                           # the slowed shot has its sound, at its own pitch
+
+
+if __name__ == "__main__":
+    unittest.main()
