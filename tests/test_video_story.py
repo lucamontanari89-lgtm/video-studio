@@ -129,6 +129,62 @@ class Cutting(unittest.TestCase):
             self.assertIn(word, str(e.exception))
 
 
+class Layers(unittest.TestCase):
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.root = Path(t.name)
+        self.inbox, self.work = self.root / "1 Inbox" / "festa", self.root / "9 Studio files" / "festa"
+        self.inbox.mkdir(parents=True), self.work.mkdir(parents=True)
+        good, clips = b"good" * 9, []
+        for name, data, change in (("a.mp4", good, {}), ("copy.mp4", good, {}), ("black.mp4", b"1", {"light": 3}), ("blur.mp4", b"22", {"sharp": 1}),
+                                   ("shaky.mp4", b"333", {"shake": 5}), ("darkface.mp4", b"4444", {"light": 3, "faces": 1}), ("used.mp4", b"55555", {"light": 3}),
+                                   ("half.mp4", b"666666", {})):
+            (self.inbox / name).write_bytes(data)
+            c = clip(name, heard=True, bytes=len(data))
+            for x in c["track"][:60] if name == "half.mp4" else c["track"]:
+                x.update(change or ({"light": 3} if name == "half.mp4" else {}))
+            clips.append(c)
+        clips.append({**clip("talk.mp4", heard=True, bytes=7, speech=[(1, 2, "ciao")])})
+        for x in clips[-1]["track"]:
+            x["light"] = 3
+        (self.inbox / "talk.mp4").write_bytes(b"7777777")
+        (self.inbox / "a.LRF").write_bytes(b"small")
+        (self.inbox / "new.mp4").write_bytes(b"not scanned")
+        (self.work / "catalog.json").write_text(json.dumps({"inbox": str(self.inbox), "clips": clips, "moments": []}))
+        (self.work / "story.json").write_text('{"shots": [{"clip": "used.mp4", "in": 0, "out": 2}]}')
+
+    def sort(self, move):
+        return said(v.sort, types.SimpleNamespace(work=str(self.work), move=move))[1]
+
+    def files(self, name):
+        d = self.root / name / "festa"
+        return {p.name for p in d.iterdir()} if d.exists() else set()
+
+    def test_listing_moves_nothing(self):
+        before = self.files("1 Inbox")
+        text = self.sort(False)
+        self.assertEqual(self.files("1 Inbox"), before)
+        self.assertIn("copy.mp4: exact copy of a.mp4", text)
+
+    def test_only_clear_rubbish_is_set_aside_and_nothing_is_lost(self):
+        total = len(self.files("1 Inbox"))
+        self.sort(True)
+        self.assertEqual(self.files("8 To delete"), {"copy.mp4", "black.mp4", "blur.mp4", "shaky.mp4"})
+        self.assertEqual(self.files("7 Archive"), {"a.mp4", "a.LRF", "darkface.mp4", "used.mp4", "half.mp4", "talk.mp4"})
+        self.assertEqual(self.files("1 Inbox"), {"new.mp4"})
+        self.assertEqual(sum(len(self.files(d)) for d in ("1 Inbox", "7 Archive", "8 To delete")), total)
+        self.assertEqual(v.find(self.inbox, "used.mp4").parent.parent.name, "7 Archive")
+
+    def test_a_file_already_there_is_never_replaced(self):
+        d = self.root / "7 Archive" / "festa"
+        d.mkdir(parents=True)
+        (d / "a.mp4").write_bytes(b"older")
+        self.assertIn("not moved", self.sort(True))
+        self.assertEqual((d / "a.mp4").read_bytes(), b"older")
+        self.assertTrue((self.inbox / "a.mp4").exists() and (self.inbox / "a.LRF").exists())
+
+
 class Story(unittest.TestCase):
     def test_story_written_by_any_ai(self):
         with tempfile.TemporaryDirectory() as d:
@@ -207,10 +263,15 @@ class Film(unittest.TestCase):
             _, text = said(v.go, types.SimpleNamespace(studio=str(d)))
         self.assertIn("Muse", text)
         (d / "9 Studio files" / "festa" / "story.json").write_text('{"title": "Festa: 1", "shots": [{"m": 1}]}')
-        with unittest.mock.patch("builtins.input", side_effect=["1", "n", "y", "1", "n", "y"]):
+        with unittest.mock.patch("builtins.input", side_effect=["1", "n", "y", "n", "1", "n", "y", "n"]):
             said(v.go, types.SimpleNamespace(studio=str(d)))
             said(v.go, types.SimpleNamespace(studio=str(d)))
         self.assertEqual(len(list((d / "2 Films").glob("*Festa 1*.mp4"))), 2)       # the second never replaces the first
+        work = str(d / "9 Studio files" / "festa")
+        said(v.sort, types.SimpleNamespace(work=work, move=True))                   # clips put away: the film can still be made, and scanned
+        said(v.scan, types.SimpleNamespace(inbox=str(d / "1 Inbox" / "festa"), work=work, lang="it", no_speech=False, limit=40, overview=False))
+        _, text = said(v.render, types.SimpleNamespace(work=work, story=work + "/story.json", out=str(d / "again.mp4"), preview=True))
+        self.assertIn("length as planned", text)
 
     def test_cinema_film(self):
         out, info, text = self.film(style="cinema", format="vertical", hook="Un giorno qualunque", title="Prova",

@@ -19,6 +19,17 @@ The program is the same; the AI only writes `story.json`.
   give the AI `shortlist.md` and the pictures in `sheets`, save its answer there as `story.json`, and double-click again.
   The AI gets still pictures and the words spoken, never the clips.
 
+## Where the clips go
+
+| Folder | What it holds |
+|---|---|
+| `1 Inbox` | raw clips, as they came (bronze) |
+| `7 Archive` | every good original, for an unplugged disk (silver) |
+| `2 Films` | finished films (gold) |
+| `8 To delete` | exact copies, and clips black, blurred or shaky from start to end. You look and empty it; the program never deletes |
+
+After a film, the program lists what goes where and moves it only if you say yes.
+
 ## Two styles
 
 - `real`: natural sound leads.

@@ -10,7 +10,7 @@ This is the trial version of a later product in the style of Photo Studio.
 
 ## Rules
 - **Spend little.** This must not use up the user's Claude plan. Scripts do the work; Claude only chooses the story. Budget for one film: the shortlist sheets once, one `look`, one film check per render, two previews at most. Few, combined commands. No web research, no subagents, no re-reading files. One film per thread.
-- **Never change, move or delete an original clip.** The film is always a new file.
+- **Never change or delete an original clip.** The film is always a new file. Clips move only with `sort --move`, after the user says yes (section 6). The user alone empties `8 To delete`.
 - **Two moments for the user, no more:** the story in words, then the preview. Everything else is Claude's job.
 - **Private.** These are real families, often with children. Never publish, host or upload the footage, stills or film to an outside service. Keep them out of project memory. Speech is transcribed locally. Claude itself sees the still frames and the transcript: say so plainly if they ask where the videos go.
 - **Honest looking.** Claude sees stills and reads the words; it does not hear the sound or watch motion. Never describe a laugh, a tone or a movement as if it had been heard or seen. Ask the user when it decides a shot.
@@ -29,7 +29,9 @@ Do not read the program's source to use it. A second scan reuses what it already
 
     <studio>\
       1 Inbox/<event>/          the clips, straight from the phone and the camera (with the .LRF files: they make the scan faster)
-      2 Films/                  finished films
+      2 Films/                  finished films: the gold layer, what the family watches
+      7 Archive/<event>/        every good original, used or not, on its way to an unplugged disk
+      8 To delete/<event>/      exact copies and clear failures: the user looks, then empties it
       9 Studio files/<event>/   work folder: shortlist, sheets, story.json, preview
       9 Studio files/taste.md   what the user likes, one line each
 
@@ -99,6 +101,13 @@ On the first cinema film send the preview in `cinema` and offer `warm` as the al
 3. Apply the user's changes by shot number, then render without `--preview` (1080p) into `2 Films/<date> <title>.mp4`.
 4. If the user corrects the same thing twice, propose one line for `taste.md`.
 5. At the end run the user's backup, if `NOTES.md` names one.
+
+## 6 Put the clips away
+After the finished film, not before:
+1. `sort --work "<work>"` only lists: what is clearly rubbish, with the reason, and how much goes to the archive. It is strict: an exact copy, or black, blurred or too shaky from start to end, and never a clip with a face, a word or a place in a story. Show the user the list.
+2. A bad clip can be the only record of something. Ask about any the user may want, and have them drag those to `7 Archive`.
+3. After a yes: `sort --work "<work>" --move`. Old films can still be rendered again: the program looks in every layer.
+4. Remind the user to copy `7 Archive` to the unplugged disk. Never suggest clearing it from the computer before that copy has been checked.
 
 ## Reporting
 Short: "31 clips, 14 minutes → 1:35". What the film is about, what to check, next step.

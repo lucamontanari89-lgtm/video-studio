@@ -6,12 +6,13 @@
   look   STRETCH... --work W         closer look: moment numbers (12 15) or CLIP@START-END, one strip
   render STORY.json --work W --out F [--preview]
                                      build the film described by STORY.json and check it
+  sort   --work W [--move]           list which clips to archive and which are clearly rubbish; --move puts them there
   go     STUDIO                      the same steps with questions, for a double click
 
-Runs on Linux, macOS and Windows. The user's clips are only ever read: nothing here writes to,
-moves or deletes a file in INBOX.
+Runs on Linux, macOS and Windows. The user's clips are never changed or deleted. Only `sort --move` moves them,
+from "1 Inbox" to "7 Archive" or "8 To delete"; the user empties the last one.
 """
-import argparse, datetime as dt, json, math, os, re, shutil, subprocess, sys, tarfile, urllib.request
+import argparse, datetime as dt, hashlib, json, math, os, re, shutil, subprocess, sys, tarfile, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -359,10 +360,13 @@ def scan(a):
     cat = work / "catalog.json"
     before = json.loads(cat.read_text("utf-8")) if cat.exists() else {"clips": [], "moments": []}
     old = {c["clip"]: c for c in before["clips"]}
-    files = sorted(p for p in inbox.rglob("*") if p.suffix.lower() in EXTS and not p.name.startswith("."))
+    files = {}                                              # clips already archived still belong to the event
+    for base in places(inbox.resolve())[:2]:
+        for p in sorted(base.rglob("*")) if base.exists() else []:
+            if p.suffix.lower() in EXTS and not p.name.startswith("."):
+                files.setdefault(p.relative_to(base).as_posix(), p)
     clips, bad = [], []
-    for p in files:
-        rel = p.relative_to(inbox).as_posix()
+    for rel, p in sorted(files.items()):
         try:
             info = {"clip": rel, **probe(p)}
         except (SystemExit, ValueError, KeyError) as e:
@@ -426,6 +430,92 @@ def scan(a):
         print("could not read:", b)
 
 
+# ---------------------------------------------------------------- layers: 1 Inbox -> 7 Archive, 8 To delete
+
+ARCHIVE, RUBBISH = "7 Archive", "8 To delete"
+
+
+def layer(inbox, name):
+    """The event's folder in another layer, or None when the clips are not in a Video Studio folder."""
+    return inbox.parents[1] / name / inbox.name if inbox.parent.name == "1 Inbox" else None
+
+
+def places(inbox):
+    return [p for p in (inbox, layer(inbox, ARCHIVE), layer(inbox, RUBBISH)) if p]
+
+
+def find(inbox, clip):
+    """A clip keeps its name when it changes layer, so an old story can always be rendered again."""
+    for p in places(inbox):
+        if (p / clip).exists():
+            return p / clip
+    sys.exit(f"{clip} is not on this computer. If its archive is on an unplugged disk, copy it back to {layer(inbox, ARCHIVE) or inbox}")
+
+
+def rubbish(clips, paths, used):
+    """{clip: reason} for what is clearly worthless from start to end. A face, a word or a place in a story always saves a clip."""
+    import numpy as np
+    out, seen = {}, {}
+    sizes = [c["bytes"] for c in clips]
+    for c in sorted(clips, key=lambda c: c["clip"] not in used):            # of two copies, keep the one in the film
+        if sizes.count(c["bytes"]) > 1:
+            with open(paths[c["clip"]], "rb") as f:
+                same = hashlib.file_digest(f, "sha256").hexdigest()
+            if same in seen and c["clip"] not in used:
+                out[c["clip"]] = f"exact copy of {seen[same]}"
+                continue
+            seen.setdefault(same, c["clip"])
+    typical = float(np.median([x["sharp"] for c in clips for x in c["track"]] or [1])) or 1
+    for c in clips:
+        tr = c["track"]
+        if c["clip"] in out or c["clip"] in used or not c.get("heard") or c["speech"] or not tr or any(x["faces"] for x in tr):
+            continue
+        why = ("black from start to end" if max(x["light"] for x in tr) < 10 else
+               "blurred from start to end" if max(x["sharp"] for x in tr) < .1 * typical else
+               "too shaky to watch from start to end" if min(x["shake"] for x in tr) > 2 else
+               "less than a second long" if c["seconds"] < 1 else None)
+        if why:
+            out[c["clip"]] = why
+    return out
+
+
+def sort(a):
+    inbox, clips, moments = load_catalog(a.work)
+    if not layer(inbox, ARCHIVE):
+        sys.exit("sort works on an event inside '1 Inbox' of the Video Studio folder")
+    here = [c for c in clips.values() if (inbox / c["clip"]).exists() and (inbox / c["clip"]).stat().st_size == c.get("bytes")]
+    used = set()
+    for f in Path(a.work).glob("story*.json*"):
+        st = load_story(f)
+        for s in [*st.get("shots", []), *st.get("sounds", [])]:
+            used.add(moments[s["m"]]["clip"] if s.get("m") in moments else s.get("clip"))
+    bad = rubbish(here, {c["clip"]: inbox / c["clip"] for c in here}, used)
+    lines = [f"{RUBBISH}: {len(bad)} of {len(here)} clips", *(f"  {k}: {v}" for k, v in sorted(bad.items())),
+             f"{ARCHIVE}: the other {len(here) - len(bad)}"]
+    known = {c["clip"] for c in here}
+    left = [p.relative_to(inbox).as_posix() for p in inbox.rglob("*") if p.suffix.lower() in EXTS and p.relative_to(inbox).as_posix() not in known]
+    lines += [f"stays in 1 Inbox, not scanned or not readable: {x}" for x in sorted(left)]
+    (Path(a.work) / "layers.md").write_text("\n".join(lines), "utf-8")
+    print("\n".join(lines))
+    if not a.move:
+        return print("nothing moved yet")
+    moved = 0
+    for c in here:
+        src = inbox / c["clip"]
+        to = layer(inbox, RUBBISH if c["clip"] in bad else ARCHIVE) / c["clip"]
+        # the small files a camera or phone leaves beside a clip go with it
+        pairs = [(src, to), *((q, to.with_name(q.name)) for q in src.parent.iterdir()
+                              if q.stem == src.stem and q.suffix.lower() in (".lrf", ".srt", ".aae"))]
+        if any(t.exists() for _, t in pairs):
+            print(f"not moved, a file with this name is already there: {c['clip']}")
+            continue
+        to.parent.mkdir(parents=True, exist_ok=True)
+        for s, t in pairs:
+            os.rename(s, t)                                 # same disk: nothing is copied, nothing can be half done
+        moved += 1
+    print(f"{moved} clips moved. Nothing was deleted: look through '{RUBBISH}', then empty it yourself.")
+
+
 # ---------------------------------------------------------------- look
 
 def shake(path, info, start, seconds):
@@ -473,8 +563,8 @@ def look(a):
             name, start, end = m[1], float(m[2]), float(m[3])
         c = clips[name]
         end = min(end, c["seconds"] - .05)
-        shots += [(inbox / name, c, start + (end - start) * i / 7, clock(start + (end - start) * i / 7)) for i in range(8)]
-        s = shake(inbox / name, c, start, end - start)
+        shots += [(find(inbox, name), c, start + (end - start) * i / 7, clock(start + (end - start) * i / 7)) for i in range(8)]
+        s = shake(find(inbox, name), c, start, end - start)
         print(x, "steady" if s < .25 else "a little shaky" if s < .7 else "shaky", *(f"[{b:.1f}-{e:.1f}] {t}" for b, e, t in c["speech"] if e > start and b < end))
     for f in Path(a.work).glob("look_*.jpg"):
         f.unlink()
@@ -836,7 +926,7 @@ def render(a):
         at.append(pos)
         pos += nf
         c = clips[s["clip"]]
-        jobs.append((i, s, c, inbox / s["clip"], nf, W, H, fps, style["look"], tmp,
+        jobs.append((i, s, c, find(inbox, s["clip"]), nf, W, H, fps, style["look"], tmp,
                      .6 if i == 0 or into == "black" else 0,
                      end_fade if nxt is None else .6 if nxt == "black" else 0,
                      texts.get(i), nxt is None))
@@ -855,7 +945,7 @@ def render(a):
             if s.get("voice"):
                 voice[int(p / fps * RATE):int((p + nf) / fps * RATE)] = 1
     for s in st.get("sounds", []):
-        shot_sound(mix, inbox / s["clip"], clips[s["clip"]], s["in"], s["out"], s["at"], s.get("gain", 0), .4, .4)
+        shot_sound(mix, find(inbox, s["clip"]), clips[s["clip"]], s["in"], s["out"], s["at"], s.get("gain", 0), .4, .4)
         voice[int(s["at"] * RATE):int((s["at"] + s["out"] - s["in"]) * RATE)] = 1
     if m:
         p0 = int(m.get("at", 0) * RATE)                   # the song may come in after a few seconds of real sound
@@ -968,6 +1058,11 @@ def go(a):
             out, n = out.with_name(f"{dt.date.today()} {name} {n}.mp4"), n + 1
         render(argparse.Namespace(story=stories[0], work=work, out=out, preview=False))
         show(str(out.parent))
+        plan = argparse.Namespace(work=work, move=False)
+        sort(plan)
+        if input("Move the clips there now? Nothing is deleted. y/n [n] ").strip().lower() == "y":
+            plan.move = True
+            sort(plan)
 
 
 def main():
@@ -982,6 +1077,7 @@ def main():
     q = s.add_parser("look"); q.add_argument("stretch", nargs="+"); q.add_argument("--work", required=True); q.set_defaults(f=look)
     q = s.add_parser("render"); q.add_argument("story"); q.add_argument("--work", required=True)
     q.add_argument("--out", required=True); q.add_argument("--preview", action="store_true"); q.set_defaults(f=render)
+    q = s.add_parser("sort"); q.add_argument("--work", required=True); q.add_argument("--move", action="store_true"); q.set_defaults(f=sort)
     q = s.add_parser("go"); q.add_argument("studio"); q.set_defaults(f=go)
     a = p.parse_args()
     a.f(a)
