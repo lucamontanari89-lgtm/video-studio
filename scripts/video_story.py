@@ -6,20 +6,28 @@
   look   STRETCH... --work W         closer look: moment numbers (12 15) or CLIP@START-END, one strip
   render STORY.json --work W --out F [--preview]
                                      build the film described by STORY.json and check it
-  sort   --work W [--move]           list which clips to archive and which are clearly rubbish; --move puts them there
+  sort   --work W [--move | --undo] [--backup B]
+                                     list which clips to archive and which are clearly rubbish; --move puts them there,
+                                     --undo brings them back, --backup checks the archive against its second copy
   go     STUDIO                      the same steps with questions, for a double click
 
 Runs on Linux, macOS and Windows. The user's clips are never changed or deleted. Only `sort --move` moves them,
 from "1 Inbox" to "7 Archive" or "8 To delete"; the user empties the last one.
 """
-import argparse, datetime as dt, hashlib, json, math, os, re, shutil, subprocess, sys, tarfile, urllib.request
+import argparse, datetime as dt, hashlib, json, math, os, re, shutil, subprocess, sys, tarfile, tempfile, urllib.request
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 HOME = Path(os.environ.get("VIDEO_STORY_HOME", Path.home() / ".video-story"))
 MODEL_URL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/"
-FACES = "https://raw.githubusercontent.com/ShiqiYu/libfacedetection.train/master/onnx/yunet_n_640_640.onnx"
+FACES = "https://raw.githubusercontent.com/ShiqiYu/libfacedetection.train/3e238d4f3653cfcc0e17ec8f744146a845967a00/onnx/yunet_n_640_640.onnx"
 MODEL = "sherpa-onnx-whisper-turbo"
+SHA256 = {                        # the exact files this version was tested with
+    "silero_vad.onnx": "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6",
+    "faces.onnx": "25a606a145a5b6d7271ae138fbd00eba91dad8b83222ae3f2c7ecd0f4a7b0e31",
+    f"{MODEL}/turbo-encoder.int8.onnx": "b02dcdf54f348741e93fe732b67d933c8dcb6735655f710640143081db38878b",
+    f"{MODEL}/turbo-decoder.int8.onnx": "20accd02388482eb3a46bd615631adfdc85e1eb2c7db9ea3f02a40ffe6b81547",
+    f"{MODEL}/turbo-tokens.txt": "b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126"}
 # tried together; change them together and run the tests again
 PACKAGES = ["numpy==2.6.0", "opencv-python-headless==5.1.0.95", "pillow==13.0.0", "sherpa-onnx==2.0.4"]
 EXTS = {".mp4", ".mov", ".m4v", ".avi", ".mts", ".mkv"}
@@ -153,6 +161,30 @@ def tile(cells, cols, cw, path, gap=4):
 
 # ---------------------------------------------------------------- setup
 
+def fingerprint(path):
+    with open(path, "rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def genuine(path, name):
+    return path.exists() and fingerprint(path) == SHA256[name]
+
+
+def keep(path, name):
+    """A download takes its place only when it is complete and exactly the file this version was tested with."""
+    if not genuine(path, name):
+        path.unlink(missing_ok=True)
+        sys.exit(f"{name} is not the expected file: the download was cut short or the file has changed. Run setup again.")
+    os.replace(path, HOME / name)
+
+
+def fetch(name, url):
+    if not genuine(HOME / name, name):
+        part = HOME / (name + ".part")
+        urllib.request.urlretrieve(url, part)
+        keep(part, name)
+
+
 def setup(_):
     for tool in ("ffmpeg", "ffprobe"):
         if not shutil.which(tool):
@@ -163,18 +195,19 @@ def setup(_):
             print(f"warning: this ffmpeg has no {f} filter (needed for {'steady shots' if 'vid' in f else 'iPhone HDR clips'})")
     subprocess.run([sys.executable, "-m", "pip", "install", "-q", *PACKAGES], check=True)
     HOME.mkdir(parents=True, exist_ok=True)
-    if not (HOME / "silero_vad.onnx").exists():
-        urllib.request.urlretrieve(MODEL_URL + "silero_vad.onnx", HOME / "silero_vad.onnx")
-    if not (HOME / "faces.onnx").exists():
-        urllib.request.urlretrieve(FACES, HOME / "faces.onnx")
-    if not (HOME / MODEL / "turbo-tokens.txt").exists():
+    fetch("silero_vad.onnx", MODEL_URL + "silero_vad.onnx")
+    fetch("faces.onnx", FACES)
+    speech_files = [n for n in SHA256 if n.startswith(MODEL)]
+    if not all(genuine(HOME / n, n) for n in speech_files):
         print("downloading the speech model (560 MB, once)")
-        arc = HOME / "model.tar.bz2"
-        urllib.request.urlretrieve(f"{MODEL_URL}{MODEL}.tar.bz2", arc)
-        with tarfile.open(arc) as t:
-            keep = [m for m in t.getmembers() if "int8" in m.name or m.name.endswith("tokens.txt")]
-            t.extractall(HOME, members=keep, filter="data")
-        arc.unlink()
+        with tempfile.TemporaryDirectory(dir=HOME) as tmp:
+            arc = Path(tmp) / "model.tar.bz2"
+            urllib.request.urlretrieve(f"{MODEL_URL}{MODEL}.tar.bz2", arc)
+            with tarfile.open(arc) as t:
+                t.extractall(tmp, members=[m for m in t.getmembers() if m.name in speech_files], filter="data")
+            (HOME / MODEL).mkdir(exist_ok=True)
+            for n in speech_files:
+                keep(Path(tmp) / n, n)
     print("ready")
 
 
@@ -433,6 +466,7 @@ def scan(a):
 # ---------------------------------------------------------------- layers: 1 Inbox -> 7 Archive, 8 To delete
 
 ARCHIVE, RUBBISH = "7 Archive", "8 To delete"
+GRACE = 30                        # days a clip waits in "8 To delete" before the user may empty it
 
 
 def layer(inbox, name):
@@ -444,12 +478,20 @@ def places(inbox):
     return [p for p in (inbox, layer(inbox, ARCHIVE), layer(inbox, RUBBISH)) if p]
 
 
+def inside(name):
+    """Clip names come from files an AI or a person may have edited: one that leads out of the event's folder is refused."""
+    p = PureWindowsPath(name)
+    if p.drive or p.root or ".." in p.parts:
+        sys.exit(f"{name} is outside the event's folder")
+    return name
+
+
 def find(inbox, clip):
     """A clip keeps its name when it changes layer, so an old story can always be rendered again."""
     for p in places(inbox):
         if (p / clip).exists():
             return p / clip
-    sys.exit(f"{clip} is not on this computer. If its archive is on an unplugged disk, copy it back to {layer(inbox, ARCHIVE) or inbox}")
+    sys.exit(f"{clip} is not on this computer. If it is only in the backup, copy it back to {layer(inbox, ARCHIVE) or inbox}")
 
 
 def rubbish(clips, paths, used):
@@ -459,8 +501,7 @@ def rubbish(clips, paths, used):
     sizes = [c["bytes"] for c in clips]
     for c in sorted(clips, key=lambda c: c["clip"] not in used):            # of two copies, keep the one in the film
         if sizes.count(c["bytes"]) > 1:
-            with open(paths[c["clip"]], "rb") as f:
-                same = hashlib.file_digest(f, "sha256").hexdigest()
+            same = fingerprint(paths[c["clip"]])
             if same in seen and c["clip"] not in used:
                 out[c["clip"]] = f"exact copy of {seen[same]}"
                 continue
@@ -479,15 +520,92 @@ def rubbish(clips, paths, used):
     return out
 
 
+def moves(work):
+    """What `sort` has moved: [clip's file, layer, day]. It is how --undo finds the way back and how the 30 days are counted."""
+    f = Path(work) / "moves.json"
+    return [[inside(n), layer_, day] for n, layer_, day in json.loads(f.read_text("utf-8"))] if f.exists() else []
+
+
+def move(work, log, steps):
+    """Rename files on the same disk, all or none: [(from, to)]. `log` is what to remember if it works."""
+    done = []
+    try:
+        for s, t in steps:
+            if t.exists():                                  # on some systems a rename would replace it
+                raise FileExistsError("a file with this name is already there")
+            t.parent.mkdir(parents=True, exist_ok=True)
+            os.rename(s, t)
+            done.append((s, t))
+        part = Path(work) / "moves.part"
+        part.write_text(json.dumps(log, ensure_ascii=False), "utf-8")
+        os.replace(part, Path(work) / "moves.json")
+    except OSError as e:
+        for s, t in reversed(done):
+            os.rename(t, s)
+        return e.strerror or str(e)
+
+
+def undo(inbox, work):
+    log, back = moves(work), 0
+    for step in log[::-1]:
+        name, where, _ = step
+        src, to = layer(inbox, where) / name, inbox / name
+        if not src.exists():
+            print(f"no longer in '{where}', left alone: {name}")
+            continue
+        log = [x for x in log if x is not step]
+        why = move(work, log, [(src, to)])
+        if why:
+            log.append(step)
+            print(f"not moved back, {why}: {name}")
+        else:
+            back += 1
+    print(f"{back} files are back in 1 Inbox")
+
+
+def second_copy(inbox, backup):
+    """Archived files without an equal copy in the backup. Size and date only: reading them would download them again."""
+    here, there = layer(inbox, ARCHIVE), Path(backup) / ARCHIVE / inbox.name
+    if here.resolve() == there.resolve():
+        sys.exit("--backup must be the backup folder, not the studio itself")
+    files = [p for p in here.rglob("*") if p.is_file()] if here.exists() else []
+
+    def equal(p):
+        q = there / p.relative_to(here)
+        return q.exists() and q.stat().st_size == p.stat().st_size and abs(q.stat().st_mtime - p.stat().st_mtime) <= 2
+    return [p.relative_to(here).as_posix() for p in files if not equal(p)], len(files)
+
+
+def may_empty(inbox, work, backup):
+    """When the user may empty '8 To delete': 30 days after the move, and once the archive has a second copy."""
+    lines, ready = [], False
+    if backup:
+        missing, n = second_copy(inbox, backup)
+        ready = bool(n) and not missing
+        lines = ([f"backup: all {n} archived files are there. Check that OneDrive, or the disk, has finished copying"] if ready else
+                 [f"backup: not there yet, or not the same: {x}" for x in missing] or ["backup: nothing is archived yet"])
+    bin_ = layer(inbox, RUBBISH)
+    left = [p.relative_to(bin_).as_posix() for p in bin_.rglob("*") if p.is_file()] if bin_.exists() else []
+    if left:
+        days = {n: day for n, where, day in moves(work) if where == RUBBISH}
+        last = max((dt.date.fromisoformat(days[x]) for x in left if x in days), default=dt.date.min)
+        free = last + dt.timedelta(GRACE)
+        wait = ([f"wait until {free:%d/%m/%Y}"] if free > dt.date.today() else []) + ([] if ready else ["first check the backup"])
+        lines.append(f"{RUBBISH} holds {len(left)} files: " + (", ".join(wait) if wait else "you can look through it and empty it yourself"))
+    return lines
+
+
 def sort(a):
     inbox, clips, moments = load_catalog(a.work)
     if not layer(inbox, ARCHIVE):
         sys.exit("sort works on an event inside '1 Inbox' of the Video Studio folder")
+    if a.undo:
+        return undo(inbox, a.work)
     here = [c for c in clips.values() if (inbox / c["clip"]).exists() and (inbox / c["clip"]).stat().st_size == c.get("bytes")]
     used = set()
     for f in Path(a.work).glob("story*.json*"):
         st = load_story(f)
-        for s in [*st.get("shots", []), *st.get("sounds", [])]:
+        for s in [*st["shots"], *st.get("sounds", [])]:
             used.add(moments[s["m"]]["clip"] if s.get("m") in moments else s.get("clip"))
     bad = rubbish(here, {c["clip"]: inbox / c["clip"] for c in here}, used)
     lines = [f"{RUBBISH}: {len(bad)} of {len(here)} clips", *(f"  {k}: {v}" for k, v in sorted(bad.items())),
@@ -495,25 +613,24 @@ def sort(a):
     known = {c["clip"] for c in here}
     left = [p.relative_to(inbox).as_posix() for p in inbox.rglob("*") if p.suffix.lower() in EXTS and p.relative_to(inbox).as_posix() not in known]
     lines += [f"stays in 1 Inbox, not scanned or not readable: {x}" for x in sorted(left)]
+    lines += may_empty(inbox, a.work, a.backup)
     (Path(a.work) / "layers.md").write_text("\n".join(lines), "utf-8")
     print("\n".join(lines))
     if not a.move:
         return print("nothing moved yet")
-    moved = 0
+    moved, log, today = 0, moves(a.work), str(dt.date.today())
     for c in here:
-        src = inbox / c["clip"]
-        to = layer(inbox, RUBBISH if c["clip"] in bad else ARCHIVE) / c["clip"]
+        src, where = inbox / c["clip"], RUBBISH if c["clip"] in bad else ARCHIVE
         # the small files a camera or phone leaves beside a clip go with it
-        pairs = [(src, to), *((q, to.with_name(q.name)) for q in src.parent.iterdir()
-                              if q.stem == src.stem and q.suffix.lower() in (".lrf", ".srt", ".aae"))]
-        if any(t.exists() for _, t in pairs):
-            print(f"not moved, a file with this name is already there: {c['clip']}")
+        files = [src, *(q for q in src.parent.iterdir() if q.stem == src.stem and q.suffix.lower() in (".lrf", ".srt", ".aae"))]
+        names = [q.relative_to(inbox).as_posix() for q in files]
+        new = log + [[n, where, today] for n in names]
+        why = move(a.work, new, [(inbox / n, layer(inbox, where) / n) for n in names])
+        if why:
+            print(f"not moved, {why}: {c['clip']}")
             continue
-        to.parent.mkdir(parents=True, exist_ok=True)
-        for s, t in pairs:
-            os.rename(s, t)                                 # same disk: nothing is copied, nothing can be half done
-        moved += 1
-    print(f"{moved} clips moved. Nothing was deleted: look through '{RUBBISH}', then empty it yourself.")
+        log, moved = new, moved + 1
+    print(f"{moved} clips moved, nothing was deleted. --undo puts them back.", *may_empty(inbox, a.work, a.backup), sep="\n")
 
 
 # ---------------------------------------------------------------- look
@@ -537,7 +654,7 @@ def shake(path, info, start, seconds):
 
 def load_catalog(work):
     c = json.loads((Path(work) / "catalog.json").read_text("utf-8"))
-    return Path(c["inbox"]), {x["clip"]: x for x in c["clips"]}, {m.get("n", i): m for i, m in enumerate(c["moments"], 1)}
+    return Path(c["inbox"]), {inside(x["clip"]): x for x in c["clips"]}, {m.get("n", i): m for i, m in enumerate(c["moments"], 1)}
 
 
 def sheets(shots, name, per):
@@ -683,57 +800,112 @@ def frame_faces(s, c, W, H, cinema=False):
             s.setdefault("x", round(max(-1, min(1, 2 * ((a + b) / 2 - share / 2) / (1 - share) - 1)), 3))
 
 
+def steps_back(before, s, clips):
+    """(days, any time at all, can the dates be trusted): how shot `s` goes back in time. A party after midnight is still the same day."""
+    a, b = (dt.datetime.fromisoformat(clips[x["clip"]]["date"]) + dt.timedelta(seconds=x["in"], hours=-5) for x in (before, s))
+    return max(0, (a.date() - b.date()).days), a > b, "unreliable" not in clips[before["clip"]]["date_from"] + clips[s["clip"]]["date_from"]
+
+
 def warnings(shots, clips, fps, W, H):
     """Things that are allowed but worth a second look."""
+    same_day = []
     for i, s in enumerate(shots):
         c, n, speed = clips[s["clip"]], i + 1, s.get("speed", 1)
         if i:
-            p = clips[shots[i - 1]["clip"]]
-            days = (dt.date.fromisoformat(p["date"][:10]) - dt.date.fromisoformat(c["date"][:10])).days
-            if days > 0:
-                sure = "" if "unreliable" not in p["date_from"] + c["date_from"] else ", but a date is unreliable"
-                print(f"shot {n}: goes back {days} day{'s' * (days > 1)} in time{sure}")
+            days, back, sure = steps_back(shots[i - 1], s, clips)
+            if days or (back and not sure):
+                print(f"shot {n}: goes back in time" + ("" if sure else ", but a date is unreliable"))
+            elif back:
+                same_day.append(str(n))
         if speed < 1 and c["fps"] * speed < fps - .5:
             print(f"shot {n}: {c['fps']:g} fps slowed to {speed} may stutter")
         big = (max if s.get("fill") else min)(W / c["w"], H / c["h"]) * s.get("zoom", 1)
-        if big > 1.5:
+        if big > 1.4:
             print(f"shot {n}: enlarged {big:.1f} times, may look soft")
+    if same_day:
+        print(f"goes back within the same day: shot {', '.join(same_day)}")
 
 
-def check_story(st, clips):
-    errs, shortest = [], STYLES.get(st.get("style"), STYLES["real"])["shortest"]
-    if not st.get("shots"):
-        errs.append("the story has no shots")
-    for i, s in enumerate(st.get("shots", []), 1):
-        c = clips.get(s.get("clip"))
-        if not c:
-            errs.append(f"shot {i}: no clip called {s.get('clip')}")
-        elif not 0 <= s["in"] < s["out"] <= c["seconds"] + .05:
-            errs.append(f"shot {i}: {s['in']}-{s['out']} is outside {s['clip']} ({c['seconds']} s)")
-        elif (s["out"] - s["in"]) / s.get("speed", 1) < shortest:
-            errs.append(f"shot {i}: shorter than {shortest} seconds")
-        if s.get("into", "cut") not in ("cut", "dissolve", "black"):
-            errs.append(f"shot {i}: into must be cut, dissolve or black")
-        if not 1 <= s.get("push", 1) <= 1.2:
-            errs.append(f"shot {i}: push must be between 1 and 1.2")
-    for i, s in enumerate(st.get("sounds", []), 1):
-        c = clips.get(s.get("clip"))
-        if not c or c["a"] is None or not 0 <= s["in"] < s["out"] <= c["seconds"] + .05:
-            errs.append(f"sound {i}: check the clip and its times")
-    for key, allowed in (("look", LOOKS), ("style", STYLES), ("format", SIZES), ("title_place", PLACES), ("hook_place", PLACES)):
-        if key in st and st[key] not in allowed:
-            errs.append(f"{key} must be one of {', '.join(allowed)}")
-    if st.get("style") == "cinema" and not st.get("music"):
-        errs.append("the cinema style needs a song: music.file")
-    if st.get("hook") and st.get("title") and text_shot(st) == 0:
-        errs.append("the hook and the title are both on shot 1")
-    if st.get("music") and not Path(st["music"]["file"]).exists():
-        errs.append("the music file is missing")
+def tidy(part, allowed, name, errs):
+    """One group of story.json: fields nobody knows are dropped and named, values of the wrong kind or size are mistakes."""
+    if not isinstance(part, dict):
+        errs.append(f"{name}: must be a group of fields in curly brackets")
+        return {}
+    good = {}
+    for k, v in part.items():
+        rule = allowed.get(k)
+        if rule is None:
+            print(f"{name}: there is no field called {k}, ignored")
+            continue
+        if v is None:
+            continue
+        if isinstance(rule, tuple):
+            ok, want = isinstance(v, (int, float)) and not isinstance(v, bool) and rule[0] <= v <= rule[1], f"a number from {rule[0]} to {rule[1]}"
+        elif isinstance(rule, type):
+            ok = isinstance(v, rule) and not (rule is int and isinstance(v, bool))
+            want = {str: "a text in quotes", bool: "true or false", int: "a whole number", list: "a list", dict: "a group of fields in curly brackets"}[rule]
+        else:
+            ok, want = isinstance(v, str) and v in rule, "one of " + ", ".join(rule)
+        if ok:
+            good[k] = v
+        else:
+            errs.append(f"{name}: {k} must be {want}")
+    return good
+
+
+def mistakes(errs):
     if errs:
         sys.exit("story.json needs fixing:\n  " + "\n  ".join(errs))
 
 
+def check_story(st, clips):
+    """What only the clips can tell, once the fields are right and every moment is filled in."""
+    errs, shortest = [], STYLES[st.get("style", "real")]["shortest"]
+    for kind, parts in (("shot", st["shots"]), ("sound", st.get("sounds", []))):
+        for i, s in enumerate(parts, 1):
+            c = clips.get(s.get("clip"))
+            missing = [k for k in ("clip", "in", "out", *(["at"] if kind == "sound" else [])) if k not in s]
+            if missing:
+                errs.append(f"{kind} {i}: {', '.join(missing)} missing" + (", or give m, the number of a moment" if kind == "shot" else ""))
+            elif not c:
+                errs.append(f"{kind} {i}: no clip called {s['clip']}")
+            elif kind == "sound" and c["a"] is None:
+                errs.append(f"{kind} {i}: {s['clip']} has no sound")
+            elif not s["in"] < s["out"] <= c["seconds"] + .05:
+                errs.append(f"{kind} {i}: {s['in']}-{s['out']} is outside {s['clip']} ({c['seconds']} s)")
+            elif kind == "shot" and (s["out"] - s["in"]) / s.get("speed", 1) < shortest:
+                errs.append(f"shot {i}: shorter than {shortest} seconds")
+    if st.get("style") == "cinema" and not st.get("music"):
+        errs.append("the cinema style needs a song: music.file")
+    if "music" in st and not Path(st["music"].get("file", "")).is_file():
+        errs.append("the music file is missing")
+    if st["shots"] and st.get("title"):
+        if not 0 <= text_shot(st) < len(st["shots"]):
+            errs.append(f"title_on must be a shot from 1 to {len(st['shots'])}, or -1 for the last")
+        elif st.get("hook") and text_shot(st) == 0:
+            errs.append("the hook and the title are both on shot 1")
+    mistakes(errs)
+    length = sum((s["out"] - s["in"]) / s.get("speed", 1) for s in st["shots"])
+    for what, at in (("the music", st.get("music", {}).get("at", 0)), *((f"sound {i}", s["at"]) for i, s in enumerate(st.get("sounds", []), 1))):
+        if at >= length:
+            errs.append(f"{what} starts after the end of the film")
+    for i in range(1, len(st["shots"])):
+        days, _, sure = steps_back(st["shots"][i - 1], st["shots"][i], clips)
+        if days and sure and not st.get("back_in_time"):
+            errs.append(f"shot {i + 1}: goes back {days} day{'s' * (days > 1)} in time. Change the order, or write \"back_in_time\": true if it is meant")
+    mistakes(errs)
+
+
 PLACES = {"top": .12, "middle": .5, "bottom": .86}
+# every field a story may use: a range, a kind, or a list of words. Nothing else reaches the program
+LONG = (0, 86400)
+FILM = {"title": str, "subtitle": str, "title_on": int, "title_place": PLACES, "hook": str, "hook_place": PLACES, "style": STYLES,
+        "format": SIZES, "look": LOOKS, "music": dict, "shots": list, "sounds": list, "back_in_time": bool}
+MUSIC = {"file": str, "at": LONG, "from": LONG, "level": (-40, -6), "duck": (0, 30), "bpm": (40, 220)}
+SOUND = {"clip": str, "in": LONG, "out": LONG, "at": LONG, "gain": (-30, 20)}
+SHOT = {"m": int, "clip": str, "in": LONG, "out": LONG, "into": ["cut", "dissolve", "black"], "beats": (1, 64), "voice": bool, "mute": bool,
+        "gain": (-30, 20), "lead": (0, 5), "tail": (0, 5), "steady": bool, "zoom": (1, 1.5), "x": (-1, 1), "y": (-1, 1), "fill": bool,
+        "push": (1, 1.2), "speed": (.25, 2)}
 
 
 def text_shot(st):
@@ -822,7 +994,7 @@ def shot_video(job):
     if fout:
         tail.append(f"fade=out:st={sec - fout}:d={fout}")
     g += ("," + ",".join(tail) if tail else "") + "[v]"
-    ffmpeg("-v", "error", *cut, *inputs, "-filter_complex", f"[0:{c['v']}]" + g, "-map", "[v]", "-frames:v", nf, "-an",
+    ffmpeg("-v", "error", *cut, *inputs, "-filter_complex", f"[0:{c['v']}]" + g, "-map", "[v]", "-frames:v", nf, "-an", "-map_metadata", -1,
            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "12", "-video_track_timescale", 90000,
            "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", out, cwd=tmp)
     return out
@@ -862,16 +1034,44 @@ def load_story(path):
         st = json.loads(text[text.index("{"):text.rindex("}") + 1])
     except ValueError as e:
         sys.exit(f"{Path(path).name} is not a complete story: {e}")
-    if st.get("music") and (Path(path).parent / st["music"]["file"]).exists():
-        st["music"]["file"] = str(Path(path).parent / st["music"]["file"])
+    errs = []
+    st = tidy(st, FILM, "film", errs)
+    st["shots"] = [tidy(s, SHOT, f"shot {i}", errs) for i, s in enumerate(st.get("shots", []), 1)]
+    if "sounds" in st:
+        st["sounds"] = [tidy(s, SOUND, f"sound {i}", errs) for i, s in enumerate(st["sounds"], 1)]
+    if "music" in st:
+        st["music"] = m = tidy(st["music"], MUSIC, "music", errs)
+        if (Path(path).parent / m.get("file", "?")).is_file():
+            m["file"] = str(Path(path).parent / m["file"])
+    if not st["shots"]:
+        errs.append("the story has no shots")
+    mistakes(errs)
     return st
 
 
+def safe_out(out, inbox, work, st):
+    """Where the film goes: never over a clip, a song or an earlier film. Only a preview in the work folder is made again and again."""
+    out = Path(out).resolve()
+    if out.suffix.lower() != ".mp4":
+        sys.exit("the film's name must end in .mp4")
+    if any(out.is_relative_to(p.resolve()) for p in places(inbox)):
+        sys.exit("the film can't go among the original clips: choose '2 Films'")
+    if out.exists() and (not out.is_relative_to(Path(work).resolve()) or str(out) == str(Path(st.get("music", {}).get("file", "")).resolve())):
+        sys.exit(f"{out.name} is already there: choose another name")
+    return out
+
+
 def render(a):
-    import numpy as np
     inbox, clips, moments = load_catalog(a.work)
     st = load_story(a.story)
-    for i, s in enumerate(st.get("shots", [])):           # {"m": 12} is shortlisted moment 12; anything written beside it wins
+    out = safe_out(a.out, inbox, a.work, st)
+    with tempfile.TemporaryDirectory(dir=a.work, prefix="making_", ignore_cleanup_errors=True) as tmp:
+        make(a, st, inbox, clips, moments, out, Path(tmp).resolve())
+
+
+def make(a, st, inbox, clips, moments, out, tmp):
+    import numpy as np
+    for i, s in enumerate(st["shots"]):                   # {"m": 12} is shortlisted moment 12; anything written beside it wins
         if "m" in s:
             if s["m"] not in moments:
                 sys.exit(f"shot {i + 1}: there is no moment {s['m']}")
@@ -883,27 +1083,27 @@ def render(a):
     style = {**STYLES[st.get("style", "real")], **st}
     for s in shots:
         frame_faces(s, clips[s["clip"]], W, H, st.get("style") == "cinema")
-    fps = st.get("fps")
-    if not fps:  # the rate most of the chosen footage was filmed at, so the least is converted
-        votes = {}
-        for s in shots:
-            f = clips[s["clip"]]["fps"]
-            r = 25 if abs(f / 25 - round(f / 25)) < .02 else 24 if abs(f - 24) < .1 else 30
-            votes[r] = votes.get(r, 0) + s["out"] - s["in"]
-        fps = max(votes, key=votes.get)
+    votes = {}                                            # the rate most of the chosen footage was filmed at, so the least is converted
+    for s in shots:
+        f = clips[s["clip"]]["fps"]
+        r = 25 if abs(f / 25 - round(f / 25)) < .02 else 24 if abs(f - 24) < .1 else 30
+        votes[r] = votes.get(r, 0) + s["out"] - s["in"]
+    fps = max(votes, key=votes.get)
     warnings(shots, clips, fps, W, H)
     if a.preview:
         W, H = W * 2 // 3, H * 2 // 3
-    tmp = Path(a.work).resolve() / ("preview" if a.preview else "final")
-    shutil.rmtree(tmp, ignore_errors=True)
-    tmp.mkdir(parents=True)
     D = round(.8 * fps)                                   # dissolve, in frames
-    end_fade = st.get("end_fade", 1.5)
+    end_fade = 1.5
     m = st.get("music")
     if m and st.get("style") == "cinema":
         grid = beats(m["file"], m.get("from", 0), sum(s["out"] - s["in"] for s in shots) * 1.3 + 20, m.get("bpm"))
-        grid = [t + m.get("at", 0) for t in grid]
         if len(grid) > 8:
+            if m.get("at"):                               # the opening keeps its length: the song's first beat falls on the cut after it
+                cut = (shots[0]["out"] - shots[0]["in"]) / shots[0].get("speed", 1)
+                cut -= D / fps / 2 if len(shots) > 1 and shots[1].get("into") == "dissolve" else 0
+                start = (cut if len(shots) > 1 and abs(cut - m["at"]) < 1.5 else m["at"]) - grid[0]
+                m["at"], m["from"] = max(0, start), m.get("from", 0) + max(0, -start)
+                grid = [t + start for t in grid]
             print(f"music: {60 * (len(grid) - 1) / (grid[-1] - grid[0]):.0f} beats a minute")
             on_beat(shots, clips, grid, fps, D)
         else:
@@ -988,15 +1188,20 @@ def render(a):
             length += jobs[i][4]
         cur = f"x{i}"
     g.append(f"[{cur}]format=yuv420p[v]")
-    out = Path(a.out)
-    out.parent.mkdir(parents=True, exist_ok=True)
+    film = tmp / "film.mp4"                               # nothing of the clips' own notes goes along: a phone writes the place in them
     ffmpeg("-v", "error", *inputs, *raw, "-filter_complex", ";".join(g), "-map", "[v]", "-map", f"{len(parts)}:a",
            "-af", af, "-ar", RATE, "-c:v", "libx264", "-preset", "veryfast" if a.preview else "medium", "-crf", 25 if a.preview else 19,
            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-colorspace", "bt709", "-color_primaries", "bt709",
-           "-color_trc", "bt709", "-metadata", f"title={st.get('title', '')}",
-           "-metadata", f"creation_time={min(clips[s['clip']]['date'] for s in shots)}", out)
+           "-color_trc", "bt709", "-map_metadata", -1, "-map_chapters", -1, "-metadata", f"title={st.get('title', '')}",
+           "-metadata", f"creation_time={min(clips[s['clip']]['date'] for s in shots)}", film)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.replace(film, out)
+    except PermissionError:
+        sys.exit(f"{out.name} is open in another program: close it and try again")
+    except OSError:                                       # the film goes to another disk
+        shutil.copyfile(film, out)
     review(out, total, [p / fps for p in at], shots, Path(a.work))
-    shutil.rmtree(tmp, ignore_errors=True)
 
 
 def review(out, total, starts, shots, work):
@@ -1058,7 +1263,7 @@ def go(a):
             out, n = out.with_name(f"{dt.date.today()} {name} {n}.mp4"), n + 1
         render(argparse.Namespace(story=stories[0], work=work, out=out, preview=False))
         show(str(out.parent))
-        plan = argparse.Namespace(work=work, move=False)
+        plan = argparse.Namespace(work=work, move=False, undo=False, backup=None)
         sort(plan)
         if input("Move the clips there now? Nothing is deleted. y/n [n] ").strip().lower() == "y":
             plan.move = True
@@ -1077,7 +1282,9 @@ def main():
     q = s.add_parser("look"); q.add_argument("stretch", nargs="+"); q.add_argument("--work", required=True); q.set_defaults(f=look)
     q = s.add_parser("render"); q.add_argument("story"); q.add_argument("--work", required=True)
     q.add_argument("--out", required=True); q.add_argument("--preview", action="store_true"); q.set_defaults(f=render)
-    q = s.add_parser("sort"); q.add_argument("--work", required=True); q.add_argument("--move", action="store_true"); q.set_defaults(f=sort)
+    q = s.add_parser("sort"); q.add_argument("--work", required=True)
+    x = q.add_mutually_exclusive_group(); x.add_argument("--move", action="store_true"); x.add_argument("--undo", action="store_true")
+    q.add_argument("--backup", help="the backup folder that holds its own '7 Archive'"); q.set_defaults(f=sort)
     q = s.add_parser("go"); q.add_argument("studio"); q.set_defaults(f=go)
     a = p.parse_args()
     a.f(a)

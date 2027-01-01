@@ -23,14 +23,14 @@ It runs on the user's Windows PC through a Remote Control session, because the c
     "<studio>\9 Studio files\tools\video-story.cmd" followed by:
     scan "<inbox>" --work "<work>"                         best moments, numbered (Italian speech by default)
     look 12 15 "IMG_1.MOV@3-9" --work "<work>"             several stretches on one strip
-    render "<story.json>" --work "<work>" --out "<film>.mp4" --preview
+    render "<story.json>" --work "<work>" --out "<work>\preview.mp4" --preview
 
 Do not read the program's source to use it. A second scan reuses what it already measured. If the tools are missing, run `scripts/setup_windows.ps1 -Root "<studio>"` from this plugin, with `video_story.py` beside it. Run the same command after a plugin update, or when the tool does not know an option named here: it replaces only the program.
 
     <studio>\
       1 Inbox/<event>/          the clips, straight from the phone and the camera (with the .LRF files: they make the scan faster)
       2 Films/                  finished films: the gold layer, what the family watches
-      7 Archive/<event>/        every good original, used or not, on its way to an unplugged disk
+      7 Archive/<event>/        every good original, used or not, copied to the backup
       8 To delete/<event>/      exact copies and clear failures: the user looks, then empties it
       9 Studio files/<event>/   work folder: shortlist, sheets, story.json, preview
       9 Studio files/taste.md   what the user likes, one line each
@@ -47,7 +47,7 @@ Keep this folder out of OneDrive or any synced folder: 4K clips would fill it.
 ## 2 Propose the story
 Find the one thing the day was about, in one sentence. A film about "grandma meets the baby" beats "Santo Stefano, all of it". Then shape it:
 - **Open** on a place or an arrival, with real sound. **Middle:** two to four small scenes. **End** on a quiet or tender picture, not on the last clip by the clock.
-- Keep the order of the day unless the story clearly gains. Across days or months keep it always: children change, and going back breaks the story. The render names every step back in time; explain or fix each one.
+- Keep the order of the day unless the story clearly gains. Across days or months keep it always: children change, and going back breaks the story. The render stops on a step back of a day or more: change the order, or write `"back_in_time": true` if the user wants it. Within one day it only mentions it.
 - In each scene go from the wide view to a face to a detail (hands, food, a toy), then a reaction.
 
 Our starting points: 60 to 120 seconds from a normal family day, 12 to 25 shots, 3 to 6 seconds each, longer when someone is speaking or a moment is unfolding. Use less than a tenth of a long recording. If the material is thin, make a shorter film.
@@ -83,7 +83,7 @@ For "cinematic", "Tom Baker", or when the user gives a song and wants it to lead
      "shots": [{"m": 2}, {"m": 5, "beats": 2}, {"m": 6, "beats": 2}, {"m": 9, "beats": 6, "push": 1.05}, {"m": 14, "speed": 0.9}]}
 
 The program finds the beat and moves each cut onto it, never inside a sentence. It also sets the look, keeps voices under the song and puts the title on the last shot. Your part is the directing:
-- **Open raw, then turn to cinema.** First shot: 2 to 3 seconds of plain phone picture with its real sound, ideally vertical, with the parent or the camera in it, and the `hook`. The song comes in on the next shot (`at`: the length of the first one).
+- **Open raw, then turn to cinema.** First shot: 2 to 3 seconds of plain phone picture with its real sound, ideally vertical, with the parent or the camera in it, and the `hook`. The song comes in on the next shot (`at`: the length of the first one; its first beat falls on that cut).
 - **Then wide pictures.** In a vertical film they stay wide, on black: that contrast with the opening is the effect. Do not `fill` them.
 - **Pace in waves.** Two to four quick details (1 to 2 beats) lead to a face or a hug that gets 4 to 8. Never the same length three times in a row. At 108 beats a minute, 2 beats are 1.1 seconds and 8 are 4.4.
 - **Texture between faces:** leaves, light, hands, food, a window, something out of focus in front. Choose low sun, lamps, shade and silhouettes over flat daylight.
@@ -98,7 +98,7 @@ On the first cinema film send the preview in `cinema` and offer `warm` as the al
 ## 5 Preview, then film
 1. Render with `--preview` (720p). Read what it prints: planned length, loudness near -16 LUFS, any black, frozen or silent stretch. Open `film.jpg` (start and end of every shot): no cut-off heads, no blur, no two near-identical shots in a row, title readable and off the faces. Read its notes on stutter, enlarged pictures and cuts off the beat. Fix only real faults, and render again at most once.
 2. Send the preview with one line on the story, and say what you could not judge: music, laughter, timing of a joke.
-3. Apply the user's changes by shot number, then render without `--preview` (1080p) into `2 Films/<date> <title>.mp4`.
+3. Apply the user's changes by shot number, then render without `--preview` (1080p) into `2 Films/<date> <title>.mp4`. It never replaces a film: a corrected one needs a new name. Finished films carry the title and the filming date, never the place.
 4. If the user corrects the same thing twice, propose one line for `taste.md`.
 5. At the end run the user's backup, if `NOTES.md` names one.
 
@@ -106,8 +106,8 @@ On the first cinema film send the preview in `cinema` and offer `warm` as the al
 After the finished film, not before:
 1. `sort --work "<work>"` only lists: what is clearly rubbish, with the reason, and how much goes to the archive. It is strict: an exact copy, or black, blurred or too shaky from start to end, and never a clip with a face, a word or a place in a story. Show the user the list.
 2. A bad clip can be the only record of something. Ask about any the user may want, and have them drag those to `7 Archive`.
-3. After a yes: `sort --work "<work>" --move`. Old films can still be rendered again: the program looks in every layer.
-4. Remind the user to copy `7 Archive` to the unplugged disk. Never suggest clearing it from the computer before that copy has been checked.
+3. After a yes: `sort --work "<work>" --move`. `--undo` brings everything back. Old films can still be rendered again: the program looks in every layer.
+4. Run the backup, then `sort --work "<work>" --backup "<backup folder>"`. It says which archived files have no equal copy there, and when `8 To delete` may be emptied: 30 days after the move, and only with a complete second copy. Never suggest clearing anything, on the PC or on the phone, before both. The user also checks that the cloud has finished uploading.
 
 ## Reporting
 Short: "31 clips, 14 minutes → 1:35". What the film is about, what to check, next step.
