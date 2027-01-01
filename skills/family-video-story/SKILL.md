@@ -10,11 +10,11 @@ This is the trial version of a later product in the style of Photo Studio.
 
 ## Rules
 - **Spend little.** This must not use up the user's Claude plan. Scripts do the work; Claude only chooses the story. Budget for one film: the shortlist sheets once, one `look`, one film check per render, two previews at most. Few, combined commands. No web research, no subagents, no re-reading files. One film per thread.
-- **Never change, move or delete an original clip.** The film is always a new file.
+- **Never change or delete an original clip.** The film is always a new file. Clips move only with `sort --move`, after the user says yes (section 6). The user alone empties `8 To delete`.
 - **Two moments for the user, no more:** the story in words, then the preview. Everything else is Claude's job.
 - **Private.** These are real families, often with children. Never publish, host or upload the footage, stills or film to an outside service. Keep them out of project memory. Speech is transcribed locally. Claude itself sees the still frames and the transcript: say so plainly if they ask where the videos go.
 - **Honest looking.** Claude sees stills and reads the words; it does not hear the sound or watch motion. Never describe a laugh, a tone or a movement as if it had been heard or seen. Ask the user when it decides a shot.
-- **A plain film.** No effects, stickers, speed ramps or template transitions.
+- **Two styles, both plain.** `real`: natural sound leads. `cinema`: a song leads (section 4). Neither uses effects, stickers, speed ramps or template transitions.
 - Read `NOTES.md` in `9 Studio files` first, if it is there: the user's languages, folders, computer and backup.
 
 ## The tool
@@ -25,11 +25,13 @@ It runs on the user's Windows PC through a Remote Control session, because the c
     look 12 15 "IMG_1.MOV@3-9" --work "<work>"             several stretches on one strip
     render "<story.json>" --work "<work>" --out "<film>.mp4" --preview
 
-Do not read the program's source to use it. A second scan reuses what it already measured. If the tools are missing, run `scripts/setup_windows.ps1 -Root "<studio>"` from this repository, with `video_story.py` beside it.
+Do not read the program's source to use it. A second scan reuses what it already measured. If the tools are missing, run `scripts/setup_windows.ps1 -Root "<studio>"` from this plugin, with `video_story.py` beside it. Run the same command after a plugin update, or when the tool does not know an option named here: it replaces only the program.
 
     <studio>\
       1 Inbox/<event>/          the clips, straight from the phone and the camera (with the .LRF files: they make the scan faster)
-      2 Films/                  finished films
+      2 Films/                  finished films: the gold layer, what the family watches
+      7 Archive/<event>/        every good original, used or not, on its way to an unplugged disk
+      8 To delete/<event>/      exact copies and clear failures: the user looks, then empties it
       9 Studio files/<event>/   work folder: shortlist, sheets, story.json, preview
       9 Studio files/taste.md   what the user likes, one line each
 
@@ -37,14 +39,15 @@ Keep this folder out of OneDrive or any synced folder: 4K clips would fill it.
 
 ## 1 Choose
 1. `scan`, then read `shortlist.md`, the `sheets/shortlist_*.jpg` and `taste.md`. Nothing else. On the sheets each moment has two frames; the first carries its number.
-2. The shortlist judges sharpness, shake, light, faces, speech and loud moments. It does not know what matters: a flagged moment (dark, shaky, soft) can be the best one, and babies' faces may be missed.
-3. Only if the story has a hole: search `words.md` for something said, or `look` at one stretch. `scan --overview` makes sheets of everything: only when the user says something is missing.
-4. Tell the user about any clip that could not be read, and any date marked unreliable.
+2. A moment keeps its number for good, also after new clips and a new scan. `quiet` marks a moment without voices or noise: often the tender one.
+3. The shortlist judges sharpness, shake, light, faces, speech and loud moments. It does not know what matters: a flagged moment (dark, shaky, soft) can be the best one, and babies' faces may be missed.
+4. Only if the story has a hole: search `words.md` for something said, or `look` at one stretch. `scan --overview` makes sheets of everything: only when the user says something is missing.
+5. Tell the user about any clip that could not be read, and any date marked unreliable.
 
 ## 2 Propose the story
 Find the one thing the day was about, in one sentence. A film about "grandma meets the baby" beats "Santo Stefano, all of it". Then shape it:
 - **Open** on a place or an arrival, with real sound. **Middle:** two to four small scenes. **End** on a quiet or tender picture, not on the last clip by the clock.
-- Keep the order of the day unless the story clearly gains.
+- Keep the order of the day unless the story clearly gains. Across days or months keep it always: children change, and going back breaks the story. The render names every step back in time; explain or fix each one.
 - In each scene go from the wide view to a face to a detail (hands, food, a toy), then a reaction.
 
 Our starting points: 60 to 120 seconds from a normal family day, 12 to 25 shots, 3 to 6 seconds each, longer when someone is speaking or a moment is unfolding. Use less than a tenth of a long recording. If the material is thin, make a shorter film.
@@ -54,16 +57,17 @@ Send the user at most 10 lines: the sentence, the scenes, the length, what you l
 ## 3 Cut
 Write `story.json`:
 
-    {"title": "Santo Stefano", "subtitle": "26 dicembre 2026", "title_on": 1, "look": "soft",
-     "music": {"file": "song.mp3", "level": -26},
+    {"title": "Santo Stefano", "subtitle": "26 dicembre 2026", "style": "real", "format": "horizontal",
      "shots": [{"m": 4}, {"m": 9, "out": 14.5, "into": "dissolve"}, {"clip": "IMG_0101.MOV", "in": 2.0, "out": 6.5}],
      "sounds": [{"clip": "DJI_x.MP4", "in": 30, "out": 42, "at": 15}]}
 
 - `m` is a shortlisted moment: it brings its clip, times, steadying and voice setting. Anything written beside it wins. Trim long ones with `in` / `out` (seconds in the clip).
-- Shot options: `into` cut | dissolve | black; `voice` true lowers the music; `mute`; `gain` in dB; `lead` / `tail` seconds of sound before or after the picture; `steady` true for shaky stretches; `zoom` 1 to 1.5 with `x`, `y` from -1 to 1 to fix framing; `speed` 0.5 only on 50 or 60 fps clips (it is silent).
+- `format`: `horizontal` for the TV and the archive, `vertical` for phones, `square`. When film and clip have different shapes, the picture is cut around the faces if they all fit, otherwise shown whole over a soft copy of itself. `"fill": true` or `false` decides it yourself, `x`, `y` from -1 to 1 choose the part to keep.
+- Shot options: `into` cut | dissolve | black; `voice` true lowers the music; `mute`; `gain` in dB; `lead` / `tail` seconds of sound before or after the picture; `steady` true for shaky stretches; `zoom` 1 to 1.5 with `x`, `y` to fix framing; `push` 1.03 to 1.08 for a slow move in; `speed` 0.9 keeps its sound, below 0.8 it is silent, and 0.5 only on 50 or 60 fps clips.
 - `sounds` lays voices from one clip over other pictures: the table talk under the hands and the food.
-- `look`: `soft` (gentle contrast, a little warmth) or `natural`. iPhone HDR is converted automatically. Vertical clips are shown whole over a soft copy of themselves.
-- `music` only if the user gives a file. Natural sound is the default. Never pick or download a commercial song.
+- `hook`: one line of text on the first shot. `title_on`: the shot that carries the title, -1 for the last. `title_place`, `hook_place`: top, middle or bottom, away from faces.
+- `look`: `natural`, `soft` (gentle contrast, paler), `warm` (barely there) or `cinema` (deep shadows, golden light). iPhone HDR is converted automatically.
+- `music` only if the user gives a file: `{"file": "song.mp3"}`. Natural sound is the default. Never pick or download a commercial song.
 
 How to choose a cut:
 - Emotion first, then story, then rhythm. Keep a wobbly shot with a real smile over a perfect empty one. Fix technique last ([Murch's Rule of Six](https://cloud.wikis.utexas.edu/wiki/spaces/rtf318/pages/80022510/Murch+s+Rule+of+Six)).
@@ -71,12 +75,39 @@ How to choose a cut:
 - When two shots show the same action, cut at its peak, such as the clink of a toast ([Videomaker](https://www.videomaker.com/article/f5/1691-the-art-of-the-edit/)).
 - Never cut inside a word. Cut in a pause, leave a little air, and stay past the punchline for the reaction ([video-use](https://github.com/browser-use/video-use)).
 
-## 4 Preview, then film
-1. Render with `--preview` (720p). Read what it prints: planned length, loudness near -16 LUFS, any black, frozen or silent stretch. Open `film.jpg` (start and end of every shot): no cut-off heads, no blur, no two near-identical shots in a row, title readable. Fix only real faults, and render again at most once.
+## 4 The cinema style
+For "cinematic", "Tom Baker", or when the user gives a song and wants it to lead. It needs `music.file`; if there is none, ask for one.
+
+    {"style": "cinema", "format": "vertical", "hook": "Una domenica con papà", "title": "Sette mesi", "subtitle": "gennaio 2027",
+     "music": {"file": "song.mp3", "at": 2.5},
+     "shots": [{"m": 2}, {"m": 5, "beats": 2}, {"m": 6, "beats": 2}, {"m": 9, "beats": 6, "push": 1.05}, {"m": 14, "speed": 0.9}]}
+
+The program finds the beat and moves each cut onto it, never inside a sentence. It also sets the look, keeps voices under the song and puts the title on the last shot. Your part is the directing:
+- **Open raw, then turn to cinema.** First shot: 2 to 3 seconds of plain phone picture with its real sound, ideally vertical, with the parent or the camera in it, and the `hook`. The song comes in on the next shot (`at`: the length of the first one).
+- **Then wide pictures.** In a vertical film they stay wide, on black: that contrast with the opening is the effect. Do not `fill` them.
+- **Pace in waves.** Two to four quick details (1 to 2 beats) lead to a face or a hug that gets 4 to 8. Never the same length three times in a row. At 108 beats a minute, 2 beats are 1.1 seconds and 8 are 4.4.
+- **Texture between faces:** leaves, light, hands, food, a window, something out of focus in front. Choose low sun, lamps, shade and silhouettes over flat daylight.
+- **One breath** of 3 to 4 seconds about two thirds in.
+- **End** on a wide or quiet picture: someone walking away, a silhouette, a look into the camera. At least 5 seconds, `speed` 0.9, so the title has room.
+- `push` on two shots at most, on a still face.
+- About a minute, 20 to 30 shots. Tom Baker's own are 8 to 19 seconds and faster; go there only if asked.
+- Inspired by, never copied: no LUT, music or footage of his.
+
+On the first cinema film send the preview in `cinema` and offer `warm` as the alternative; write the answer in `taste.md`.
+
+## 5 Preview, then film
+1. Render with `--preview` (720p). Read what it prints: planned length, loudness near -16 LUFS, any black, frozen or silent stretch. Open `film.jpg` (start and end of every shot): no cut-off heads, no blur, no two near-identical shots in a row, title readable and off the faces. Read its notes on stutter, enlarged pictures and cuts off the beat. Fix only real faults, and render again at most once.
 2. Send the preview with one line on the story, and say what you could not judge: music, laughter, timing of a joke.
 3. Apply the user's changes by shot number, then render without `--preview` (1080p) into `2 Films/<date> <title>.mp4`.
 4. If the user corrects the same thing twice, propose one line for `taste.md`.
 5. At the end run the user's backup, if `NOTES.md` names one.
+
+## 6 Put the clips away
+After the finished film, not before:
+1. `sort --work "<work>"` only lists: what is clearly rubbish, with the reason, and how much goes to the archive. It is strict: an exact copy, or black, blurred or too shaky from start to end, and never a clip with a face, a word or a place in a story. Show the user the list.
+2. A bad clip can be the only record of something. Ask about any the user may want, and have them drag those to `7 Archive`.
+3. After a yes: `sort --work "<work>" --move`. Old films can still be rendered again: the program looks in every layer.
+4. Remind the user to copy `7 Archive` to the unplugged disk. Never suggest clearing it from the computer before that copy has been checked.
 
 ## Reporting
 Short: "31 clips, 14 minutes → 1:35". What the film is about, what to check, next step.

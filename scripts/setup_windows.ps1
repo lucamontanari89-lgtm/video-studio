@@ -4,7 +4,7 @@ param([Parameter(Mandatory)][string]$Root)
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 $Tools = "$Root\9 Studio files\tools"
-foreach ($d in "$Root\1 Inbox", "$Root\2 Films", $Tools, "$Tools\temp") { New-Item -ItemType Directory -Force $d | Out-Null }
+foreach ($d in "$Root\1 Inbox", "$Root\2 Films", "$Root\7 Archive", "$Root\8 To delete", $Tools, "$Tools\temp") { New-Item -ItemType Directory -Force $d | Out-Null }
 $free = [math]::Round((Get-PSDrive (Split-Path -Qualifier $Root).TrimEnd(":")).Free / 1GB)
 Write-Host "free space: $free GB"
 if ($free -lt 6) { throw "Less than 6 GB free: stopping before downloading anything." }
@@ -32,6 +32,14 @@ set "PIP_CACHE_DIR=%~dp0temp\pip"
 set "PATH=%~dp0ffmpeg\bin;%PATH%"
 "%~dp0venv\Scripts\python.exe" "%~dp0video_story.py" %*
 "@ | Set-Content "$Tools\video-story.cmd" -Encoding ascii
+
+# for a double click: choose an event, then Claude or Muse as director
+@"
+@echo off
+cd /d "%~dp0"
+call "9 Studio files\tools\video-story.cmd" go .
+pause
+"@ | Set-Content "$Root\Video Studio.cmd" -Encoding ascii
 
 $env:UV_PYTHON_INSTALL_DIR = "$Tools\python"
 $env:UV_CACHE_DIR = "$Tools\temp\uv"
