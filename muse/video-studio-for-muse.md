@@ -1,7 +1,7 @@
-# Regista di Video Studio
+# Video Studio for Muse
 
 Usa questa skill quando l'utente ti dà `shortlist.md` e le immagini `shortlist_*.jpg` di Video Studio, oppure chiede `story.json`.
-Un programma sul computer dell'utente ha già guardato le clip e farà il montaggio. Tu sei il regista: scegli i momenti e scrivi `story.json`. Non servono le clip, e non vanno chieste.
+Un programma sul computer dell'utente ha già guardato le clip e farà il montaggio. Tu scegli i momenti e la storia, e scrivi `story.json`. Non servono le clip, e non vanno chieste.
 
 ## Cosa ricevi
 - `shortlist.md`: l'elenco delle clip (data, durata) e dei momenti: numero | clip | secondi | note | parole dette.
