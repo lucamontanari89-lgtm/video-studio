@@ -1,5 +1,5 @@
-"""python -m unittest discover tests     (needs ffmpeg and the packages in video_story.PACKAGES; about half a minute)"""
-import contextlib, io, json, subprocess, sys, tempfile, types, unittest, unittest.mock
+"""python -m unittest discover tests     (needs ffmpeg and the packages in video_story.PACKAGES; about a minute)"""
+import contextlib, io, json, shutil, subprocess, sys, tempfile, types, unittest, unittest.mock
 from datetime import datetime
 from pathlib import Path
 
@@ -100,7 +100,18 @@ class Cutting(unittest.TestCase):
     def test_going_back_in_time_is_reported(self):
         clips = {"a": clip("a"), "b": clip("b", date="2026-05-20T10:00:00")}
         _, out = said(v.warnings, [{"clip": "a", "in": 0, "out": 3}, {"clip": "b", "in": 0, "out": 3}], clips, 25, 1920, 1080)
-        self.assertIn("shot 2: goes back 12 days", out)
+        self.assertIn("shot 2: goes back in time", out)
+        st = {"shots": [{"clip": "a", "in": 0, "out": 3}, {"clip": "b", "in": 0, "out": 3}]}
+        with self.assertRaises(SystemExit) as e:
+            v.check_story(st, clips)
+        self.assertIn("shot 2: goes back 12 days", str(e.exception))
+        v.check_story({**st, "back_in_time": True}, clips)
+        clips["b"]["date"] = "2026-06-01T09:00:00"                              # the same day is only mentioned
+        v.check_story(st, clips)
+        _, out = said(v.warnings, st["shots"], clips, 25, 1920, 1080)
+        self.assertIn("same day: shot 2", out)
+        clips["a"]["date"], clips["b"]["date"] = "2027-01-01T00:20:00", "2026-12-31T23:50:00"
+        v.check_story(st, clips)                                                # a party after midnight
 
     def test_vertical_film_follows_faces(self):
         s = {"clip": "a", "in": 0, "out": 4}
@@ -154,8 +165,8 @@ class Layers(unittest.TestCase):
         (self.work / "catalog.json").write_text(json.dumps({"inbox": str(self.inbox), "clips": clips, "moments": []}))
         (self.work / "story.json").write_text('{"shots": [{"clip": "used.mp4", "in": 0, "out": 2}]}')
 
-    def sort(self, move):
-        return said(v.sort, types.SimpleNamespace(work=str(self.work), move=move))[1]
+    def sort(self, move=False, undo=False, backup=None):
+        return said(v.sort, types.SimpleNamespace(work=str(self.work), move=move, undo=undo, backup=backup))[1]
 
     def files(self, name):
         d = self.root / name / "festa"
@@ -185,7 +196,91 @@ class Layers(unittest.TestCase):
         self.assertTrue((self.inbox / "a.mp4").exists() and (self.inbox / "a.LRF").exists())
 
 
+    def test_undo_brings_everything_back(self):
+        before = self.files("1 Inbox")
+        self.sort(True)
+        (self.root / "8 To delete" / "festa" / "black.mp4").unlink()                # emptied by the user
+        text = self.sort(undo=True)
+        self.assertIn("left alone: black.mp4", text)
+        self.assertEqual(self.files("1 Inbox"), before - {"black.mp4"})
+        self.sort(True)                                                             # and it can start again
+        self.assertEqual(self.files("1 Inbox"), {"new.mp4"})
+
+    def test_a_clip_and_its_small_files_move_together_or_not_at_all(self):
+        real = v.os.rename
+
+        def locked(s, t):
+            if Path(s).name == "a.LRF":
+                raise PermissionError(13, "in use")
+            real(s, t)
+        with unittest.mock.patch.object(v.os, "rename", locked):
+            self.assertIn("not moved, in use: a.mp4", self.sort(True))
+        self.assertTrue({"a.mp4", "a.LRF"} <= self.files("1 Inbox"))
+        self.assertNotIn("a.mp4", [x[0] for x in v.moves(self.work)])
+
+    def test_emptying_waits_for_30_days_and_a_second_copy(self):
+        self.sort(True)
+        copy = self.root / "backup"
+        self.assertIn("backup: not there yet, or not the same: a.mp4", self.sort(backup=copy))
+        shutil.copytree(self.root / "7 Archive", copy / "7 Archive")
+        text = self.sort(backup=copy)
+        self.assertIn("all 6 archived files are there", text)
+        self.assertIn("wait until", text)
+        log = self.work / "moves.json"
+        log.write_text(json.dumps([[n, w, "2026-01-01"] for n, w, _ in json.loads(log.read_text())]))
+        self.assertIn("empty it yourself", self.sort(backup=copy))
+        self.assertIn("first check the backup", self.sort())
+        (copy / "7 Archive" / "festa" / "a.mp4").write_bytes(b"cut")
+        self.assertIn("first check the backup", self.sort(backup=copy))
+
+    def test_a_name_that_leads_outside_is_refused(self):
+        for bad in ("../../x.mp4", "/x.mp4", "C:\\x.mp4", "a\\..\\..\\x.mp4"):
+            (self.work / "catalog.json").write_text(json.dumps({"inbox": str(self.inbox), "clips": [clip(bad)], "moments": []}))
+            with self.assertRaises(SystemExit):
+                self.sort(True)
+
+
+class Downloads(unittest.TestCase):
+    def test_only_the_exact_file_is_kept(self):
+        with tempfile.TemporaryDirectory() as d:
+            src = Path(d) / "src"
+            src.write_bytes(b"right")
+            with unittest.mock.patch.object(v, "HOME", Path(d)), unittest.mock.patch.dict(v.SHA256, {"f": v.fingerprint(src)}):
+                v.fetch("f", src.as_uri())
+                self.assertEqual((Path(d) / "f").read_bytes(), b"right")
+                (Path(d) / "f").write_bytes(b"ri")                                  # damaged: fetched again
+                src.write_bytes(b"wrong")
+                with self.assertRaises(SystemExit):
+                    v.fetch("f", src.as_uri())
+                self.assertFalse((Path(d) / "f.part").exists())
+
+
 class Story(unittest.TestCase):
+    def story(self, text):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "story.json").write_text(text if isinstance(text, str) else json.dumps(text), "utf-8")
+            return v.load_story(Path(d) / "story.json")
+
+    def test_every_wrong_field_is_named(self):
+        ok = {"clip": "a", "in": 0, "out": 3}
+        for st, word in (({"shots": [{**ok, "speed": 0}]}, "shot 1: speed"), ({"shots": [{**ok, "zoom": "1.2"}]}, "zoom must be a number"),
+                         ({"shots": [ok], "music": "song.mp3"}, "music must be"), ({"shots": [ok], "style": "film", "title": "x"}, "style must be one of"),
+                         ({"shots": ["a"]}, "shot 1"), ({"shots": []}, "no shots"), ({"shots": {}}, "shots must be a list"),
+                         ('{"shots": [{"m": 1, "gain": NaN}]}', "gain"), ({"shots": [ok], "sounds": [{**ok, "at": -1}]}, "sound 1: at")):
+            with self.subTest(word), self.assertRaises(SystemExit) as e:
+                self.story(st)
+            self.assertIn(word, str(e.exception))
+        for st, word in (({"shots": [{"clip": "a", "in": 0}]}, "out missing"), ({"shots": [ok], "title": "x", "title_on": 9}, "title_on"),
+                         ({"shots": [ok], "sounds": [{**ok, "at": 5}]}, "after the end"), ({"shots": [ok], "music": {}}, "music file is missing")):
+            with self.subTest(word), self.assertRaises(SystemExit) as e:
+                v.check_story(self.story(st), {"a": clip()})
+            self.assertIn(word, str(e.exception))
+
+    def test_unknown_fields_are_dropped_and_named(self):
+        st, out = said(self.story, {"fps": 1, "shots": [{"m": 1, "picture": 9}]})
+        self.assertEqual(st, {"shots": [{"m": 1}]})
+        self.assertIn("no field called picture", out)
+
     def test_story_written_by_any_ai(self):
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / "song.mp3").write_bytes(b"x")
@@ -209,7 +304,8 @@ class Film(unittest.TestCase):
         for name, size, hz in (("DJI_20260601100000_A.MP4", "1280x720", 300), ("DJI_20260602100000_B.MP4", "1280x720", 400),
                                ("DJI_20260603100000_C.MP4", "720x1280", 500)):
             subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"testsrc2=s={size}:r=25:d=12", "-f", "lavfi", "-i", f"sine={hz}:d=12",
-                            "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", str(d / "in" / name)], check=True)
+                            "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac",
+                            "-metadata", "location=+45.0000+009.0000/", "-metadata", "make=Phone", "-movflags", "use_metadata_tags", str(d / "in" / name)], check=True)
         cls.true = np.arange(.3, 60, 60 / 108)                                 # a song at 108 beats a minute: thumps over a chord
         rate, rng = 44100, np.random.default_rng(1)
         t = np.arange(60 * rate) / rate
@@ -232,9 +328,9 @@ class Film(unittest.TestCase):
         v.speech = cls.real
         cls.tmp.cleanup()
 
-    def film(self, **st):
+    def film(self, out="w/f.mp4", **st):
         (self.dir / "s.json").write_text(json.dumps(st))
-        out = self.dir / "f.mp4"
+        out = self.dir / out
         _, text = said(v.render, types.SimpleNamespace(work=str(self.dir / "w"), story=str(self.dir / "s.json"), out=str(out), preview=True))
         return out, v.probe(out), text
 
@@ -252,8 +348,24 @@ class Film(unittest.TestCase):
                                                          {"clip": "DJI_20260602100000_B.MP4", "in": 4, "out": 7, "into": "dissolve"}])
         self.assertIn("length as planned", text)
         self.assertEqual((info["w"], info["h"]), (1280, 720))
+        tags = lambda p: subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format_tags:stream_tags", p], capture_output=True, text=True).stdout
+        self.assertIn("+45.0000", tags(self.dir / "in" / "DJI_20260601100000_A.MP4"))
+        self.assertNotIn("+45.0000", tags(out))                                 # a shared film never says where it was filmed
+        self.assertNotIn("Phone", tags(out))
+        self.assertIn("2026-06-01", tags(out))
+        self.assertEqual(list((self.dir / "w").glob("making_*")), [])
         white = [(v.grab(out, info, t, 1280)[300:420, 480:800].min(2) > 245).sum() for t in (1.4, 2.96)]
         self.assertGreater(white[0], white[1] + 300)
+
+    def test_a_film_never_replaces_a_clip_or_a_film(self):
+        shots = [{"clip": "DJI_20260601100000_A.MP4", "in": 4, "out": 7}]
+        (self.dir / "old.mp4").write_bytes(b"film")
+        before = (self.dir / "in" / "DJI_20260602100000_B.MP4").read_bytes()
+        for out in ("in/DJI_20260602100000_B.MP4", "in/new.mp4", "old.mp4", "w/shortlist.md"):
+            with self.subTest(out), self.assertRaises(SystemExit):
+                self.film(out, shots=shots)
+        self.assertEqual((self.dir / "in" / "DJI_20260602100000_B.MP4").read_bytes(), before)
+        self.assertEqual((self.dir / "old.mp4").read_bytes(), b"film")
 
     def test_double_click_from_scan_to_film(self):
         d = self.dir / "studio"
@@ -268,19 +380,22 @@ class Film(unittest.TestCase):
             said(v.go, types.SimpleNamespace(studio=str(d)))
         self.assertEqual(len(list((d / "2 Films").glob("*Festa 1*.mp4"))), 2)       # the second never replaces the first
         work = str(d / "9 Studio files" / "festa")
-        said(v.sort, types.SimpleNamespace(work=work, move=True))                   # clips put away: the film can still be made, and scanned
+        said(v.sort, types.SimpleNamespace(work=work, move=True, undo=False, backup=None))                   # clips put away: the film can still be made, and scanned
         said(v.scan, types.SimpleNamespace(inbox=str(d / "1 Inbox" / "festa"), work=work, lang="it", no_speech=False, limit=40, overview=False))
         _, text = said(v.render, types.SimpleNamespace(work=work, story=work + "/story.json", out=str(d / "again.mp4"), preview=True))
         self.assertIn("length as planned", text)
 
     def test_cinema_film(self):
         out, info, text = self.film(style="cinema", format="vertical", hook="Un giorno qualunque", title="Prova",
-                                    music={"file": str(self.dir / "song.wav"), "at": 2},
+                                    music={"file": str(self.dir / "song.wav"), "at": 4},
                                     shots=[{"clip": "DJI_20260601100000_A.MP4", "in": 4, "out": 8, "push": 1.06, "fill": True, "x": .4},
                                            {"clip": "DJI_20260602100000_B.MP4", "in": 4, "out": 8, "beats": 6},
                                            {"clip": "DJI_20260603100000_C.MP4", "in": 4, "out": 9, "speed": .9}])
         self.assertIn("length as planned", text)
         self.assertIn("108 beats", text)
+        opening = v.audio(out, info["a"], 3, 2, af="lowpass=f=90")[:, 0]        # the thump of the first beat falls on the first cut
+        level = [np.abs(opening[int(t * v.RATE):int((t + .1) * v.RATE)]).max() for t in (.8, 1, 1.25)]
+        self.assertGreater(level[1], 3 * max(level[0], level[2]))
         self.assertEqual((info["w"], info["h"]), (720, 1280))
         tail = v.audio(out, info["a"], info["seconds"] - 4, 2)
         spectrum = np.abs(np.fft.rfft(tail[:, 0]))

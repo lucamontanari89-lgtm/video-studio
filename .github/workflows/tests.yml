@@ -1,0 +1,29 @@
+name: tests
+on:
+  push: { branches: [main] }
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
+      - run: pip install -q $(python -c "import sys; sys.path.insert(0, 'scripts'); import video_story as v; print(*v.PACKAGES)")
+      - run: python -m unittest discover tests
+  windows:                        # the real setup on a clean PC: every download, its SHA-256, the speech model and a film
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - shell: powershell
+        run: |
+          ./scripts/setup_windows.ps1 -Root "$env:RUNNER_TEMP\Video Studio"
+          ./scripts/setup_windows.ps1 -Root "$env:RUNNER_TEMP\Video Studio"
+      - shell: powershell
+        run: |
+          $tools = "$env:RUNNER_TEMP\Video Studio\9 Studio files\tools"
+          $env:PATH = "$tools\ffmpeg\bin;$env:PATH"
+          & "$tools\venv\Scripts\python.exe" -m unittest discover tests

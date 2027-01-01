@@ -24,11 +24,14 @@ The program is the same; the AI only writes `story.json`.
 | Folder | What it holds |
 |---|---|
 | `1 Inbox` | raw clips, as they came (bronze) |
-| `7 Archive` | every good original, for an unplugged disk (silver) |
+| `7 Archive` | every good original, with a second copy in your backup (silver) |
 | `2 Films` | finished films (gold) |
-| `8 To delete` | exact copies, and clips black, blurred or shaky from start to end. You look and empty it; the program never deletes |
+| `8 To delete` | exact copies, and clips black, blurred or shaky from start to end. You look and empty it after 30 days; the program never deletes |
 
-After a film, the program lists what goes where and moves it only if you say yes.
+After a film, the program lists what goes where and moves it only if you say yes. `sort --undo` brings everything back, and
+`sort --backup "<folder>"` checks that every archived clip has a second copy before you empty anything.
+
+A film never replaces a clip or an earlier film, and never says where it was filmed.
 
 ## Two styles
 
