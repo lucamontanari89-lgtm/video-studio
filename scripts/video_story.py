@@ -744,7 +744,7 @@ def shot_sound(mix, src, c, start, end, at, gain, lead, tail, speed=1, clean=Fal
     if c["a"] is None:
         return
     lead, tail = min(lead, start / speed, at), min(tail, max(0, c["seconds"] - end) / speed)
-    x = audio(src, c["a"], start - lead * speed, end - start + (lead + tail) * speed, 
+    x = audio(src, c["a"], start - lead * speed, end - start + (lead + tail) * speed,
               af=",".join((["highpass=f=80"] if clean else []) + ([f"atempo={speed}"] if speed != 1 else []))).copy()
     if not len(x):
         return
