@@ -175,6 +175,33 @@ class Cutting(unittest.TestCase):
             self.assertIn(word, str(e.exception))
 
 
+class Limits(unittest.TestCase):
+    def test_long_opening_empty_shot_and_repeated_ending_are_named(self):
+        clips = {"a": clip("a", at=[.4, .6]), "b": clip("b")}
+        shots = [{"clip": "a", "in": 0, "out": 12}, {"clip": "b", "in": 0, "out": 4}, {"clip": "a", "in": 2, "out": 6}]
+        out = said(v.warnings, shots, clips, 25, 1920, 1080)[1]
+        self.assertIn("opening lasts 12 s", out)
+        self.assertIn("shot 2: no face for 4 s", out)
+        self.assertIn("shot 3: the ending repeats shot 1", out)
+
+    def test_short_shots_and_a_film_without_faces_are_left_alone(self):
+        clips = {"a": clip("a", at=[.4, .6]), "b": clip("b")}
+        out = said(v.warnings, [{"clip": "a", "in": 0, "out": 5}, {"clip": "b", "in": 0, "out": 3}], clips, 25, 1920, 1080)[1]
+        self.assertNotIn("face", out)
+        self.assertNotIn("face", said(v.warnings, [{"clip": "b", "in": 0, "out": 8}], clips, 25, 1920, 1080)[1])
+
+    def test_a_split_shot(self):
+        st = {"shots": [{"clip": "a", "in": 0, "out": 10, "into": "black"}], "title_on": 1, "music": {"file": "s", "at": 10}}
+        new = v.revise(st, st["shots"], {"shots": [{"i": 0, "out": 3}, {"i": 0, "in": 5}]})
+        self.assertEqual([(s["in"], s["out"], s.get("into")) for s in new["shots"]], [(0, 3, "black"), (5, 10, None)])
+        self.assertEqual((new["title_on"], new["music"]["at"]), (1, 8))
+
+    def test_a_cut_on_the_beat_never_repeats_the_next_piece(self):
+        shots = [{"clip": "a", "in": 0, "out": 3.4}, {"clip": "a", "in": 3.4, "out": 8}]
+        said(v.on_beat, shots, {"a": clip("a")}, [float(i) for i in range(30)], 25, 20)
+        self.assertLessEqual(shots[0]["out"], 3.4)
+
+
 class Layers(unittest.TestCase):
     def setUp(self):
         t = tempfile.TemporaryDirectory()

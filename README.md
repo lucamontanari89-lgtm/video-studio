@@ -45,6 +45,6 @@ A film never replaces a clip or an earlier film, and never says where it was fil
 
 - `real`: natural sound leads.
 - `cinema`: your song leads and cuts fall on its beat, with golden light and a calm pace
-  and a slow ending. Inspired by Tom Baker's family films; it contains none of his material.
+  and a slow ending.
 
 Personal settings and notes don't belong here.
