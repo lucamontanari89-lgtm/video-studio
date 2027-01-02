@@ -609,11 +609,19 @@ def undo(inbox, work):
     print(f"{back} files are back in 1 Inbox")
 
 
+SYNCED = ("onedrive", "google drive", "dropbox", "iclouddrive", "icloud drive")
+
+
 def second_copy(inbox, backup):
     """Archived files without an equal copy in the backup. Size and date only: reading them would download them again."""
     here, there = layer(inbox, ARCHIVE), Path(backup) / ARCHIVE / inbox.name
     if here.resolve() == there.resolve():
         sys.exit("--backup must be the backup folder, not the studio itself")
+    for p, q in zip(here.resolve().parts, there.resolve().parts):
+        if p.lower() != q.lower():
+            break
+        if p.lower().startswith(SYNCED):
+            sys.exit(f"this backup is in the same {p} as the studio: a file lost in one place is lost in both. Use another disk")
     files = [p for p in here.rglob("*") if p.is_file()] if here.exists() else []
 
     def equal(p):
@@ -698,7 +706,10 @@ def shake(path, info, start, seconds):
 
 def load_catalog(work):
     c = json.loads((Path(work) / "catalog.json").read_text("utf-8"))
-    return Path(c["inbox"]), {inside(x["clip"]): x for x in c["clips"]}, {m.get("n", i): m for i, m in enumerate(c["moments"], 1)}
+    inbox, here = Path(c["inbox"]), Path(work).resolve()
+    if not inbox.parent.exists() and here.parent.name == "9 Studio files":      # the studio was moved, or copied back after formatting
+        inbox = here.parent.parent / "1 Inbox" / here.name
+    return inbox, {inside(x["clip"]): x for x in c["clips"]}, {m.get("n", i): m for i, m in enumerate(c["moments"], 1)}
 
 
 def sheets(shots, name, per):
