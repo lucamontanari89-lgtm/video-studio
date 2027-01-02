@@ -1,0 +1,154 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Edit by hand</title><style>
+/* colours and type shared with the Photo Studio pages */
+:root{color-scheme:light dark;--bg:#f5f5f7;--panel:#fff;--line:#e0e0e5;--text:#1d1d1f;--muted:#6e6e73;--fill:#e8e8ed;--accent:#0071e3;--note-bg:#e6f0fd;--note-fg:#0a4a94;--err-bg:#fde7e7;--err-fg:#a8000f;--ok-bg:#e2f5e7;--ok-fg:#1a6b30}
+@media (prefers-color-scheme:dark){:root{--bg:#0f0f10;--panel:#1a1a1c;--line:#2a2a2d;--text:#f2f2f4;--muted:#9a9aa0;--fill:#232326;--accent:#0a84ff;--note-bg:#1d2a3a;--note-fg:#9ecbff;--err-bg:#3a1d1d;--err-fg:#ff9a90;--ok-bg:#16301f;--ok-fg:#8fe0a8}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,sans-serif}
+body{display:flex;flex-direction:column}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:var(--fill);padding:6px 12px;border-radius:8px}button:disabled{opacity:.4;cursor:default}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.primary{background:var(--accent);color:#fff;font-weight:600}
+header{display:flex;align-items:center;gap:10px;padding:10px 20px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+header b{font-size:15px}header span{color:var(--muted);margin-right:auto;font-variant-numeric:tabular-nums}
+#guide{margin:10px 20px 0;padding:9px 14px;border-radius:10px;background:var(--note-bg);color:var(--note-fg);white-space:pre-line}#guide.err{background:var(--err-bg);color:var(--err-fg)}#guide.ok{background:var(--ok-bg);color:var(--ok-fg)}
+main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 300px}
+#work{display:flex;flex-direction:column;min-height:0;padding:14px 20px;gap:12px}
+#stage{flex:1;min-height:160px;display:flex;align-items:center;justify-content:center}
+#film{position:relative;background:#000;overflow:hidden;touch-action:none;cursor:grab}
+#film.soft{background:#3a3a3e}
+#box{position:absolute;overflow:hidden}#turn{position:absolute;overflow:hidden}#turn video{display:block;width:100%;height:100%;object-fit:fill}
+#trim{position:relative;height:34px;border-radius:8px;background:var(--fill);touch-action:none;cursor:pointer}
+#kept{position:absolute;top:0;bottom:0;background:var(--accent);opacity:.28}
+#head{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--text);pointer-events:none}
+.grip{position:absolute;top:0;bottom:0;width:14px;margin-left:-7px;border-radius:5px;background:var(--accent);cursor:ew-resize;padding:0}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.row small{color:var(--muted);margin-left:auto;font-variant-numeric:tabular-nums}
+aside{border-left:1px solid var(--line);background:var(--panel);padding:16px 18px;overflow:auto}
+aside h2{font-size:12px;font-weight:600;color:var(--muted);margin:18px 0 8px}aside h2:first-child{margin-top:0}
+label{display:block;margin:0 0 10px}label span{display:flex;justify-content:space-between;font-size:13px}label i{font-style:normal;color:var(--muted);font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--accent);margin:4px 0 0}input[type=text],select{width:100%;font:inherit;color:inherit;background:var(--fill);border:1px solid var(--line);border-radius:8px;padding:6px 9px;margin-top:3px}
+label.tick{display:flex;gap:8px;align-items:center}
+#strip{display:flex;gap:8px;overflow-x:auto;padding:12px 20px;border-top:1px solid var(--line)}
+.shot{flex:none;padding:4px;border-radius:10px;background:none;border:2px solid transparent;text-align:left;font-size:12px;color:var(--muted)}.shot.on{border-color:var(--accent);color:var(--text)}
+.shot video{display:block;width:104px;height:62px;object-fit:cover;border-radius:6px;background:#000;pointer-events:none}
+.shot em{font-style:normal;color:var(--accent)}
+@media (max-width:820px){body{height:auto}main{grid-template-columns:1fr}#stage{height:46vh;flex:none}aside{border:0;border-top:1px solid var(--line)}}
+</style></head><body>
+<header><b>Edit by hand</b><span id="sum"></span>
+<button id="all">Play the film</button><button id="undo" disabled>Undo</button><button id="leave">Close without saving</button><button id="save" class="primary">Save as a new version</button></header>
+<div id="guide" role="status"></div>
+<main><section id="work">
+<div id="stage"><div id="film"><div id="box"><div id="turn"><video id="v" playsinline></video></div></div></div></div>
+<div id="trim"><div id="kept"></div><button class="grip" id="gin" aria-label="Start of the shot"></button><button class="grip" id="gout" aria-label="End of the shot"></button><div id="head"></div></div>
+<div class="row"><button id="play">Play shot</button><button id="setin">Start here</button><button id="setout">End here</button>
+<button id="earlier">Move earlier</button><button id="later">Move later</button><button id="remove">Remove</button><small id="time"></small></div>
+</section><aside>
+<h2>Framing</h2>
+<label><span>Zoom <i id="zoomv"></i></span><input type="range" id="zoom" min="1" max="1.5" step="0.01"></label>
+<label><span>Straighten <i id="straightenv"></i></span><input type="range" id="straighten" min="-10" max="10" step="0.1"></label>
+<label class="tick"><input type="checkbox" id="fill"> Fill the whole frame</label>
+<p id="drag" style="color:var(--muted);font-size:13px;margin:0 0 10px">Drag the picture to choose what stays in view.</p>
+<label class="tick"><input type="checkbox" id="mute"> Without the sound of this clip</label>
+<button id="reset">Put this shot back as it was</button>
+<h2>Film</h2>
+<label>What changed in this version<input type="text" id="note" placeholder="for example: shorter opening"></label>
+<label>Title<input type="text" id="title"></label><label>Line under the title<input type="text" id="subtitle"></label><label>Text on the first shot<input type="text" id="hook"></label>
+<label>Colour<select id="look"></select></label>
+<label class="tick"><input type="checkbox" id="back"> The film may go back in time</label>
+<p id="notes" style="color:var(--muted);font-size:13px"></p>
+</aside></main><div id="strip"></div>
+<script>
+const D=__DATA__,$=id=>document.getElementById(id),v=$('v'),TEXTS=['note','title','subtitle','hook','look'];
+const first=D.shots.map(s=>({...s}));
+let shots=D.shots.map(s=>({...s})),now=0,all=false,past=[],done=false,film={note:'',title:D.title,subtitle:D.subtitle,hook:D.hook,look:D.look,back:D.back_in_time};
+const clip={},film0=JSON.stringify(film),len=s=>(s.out-s.in)/s.speed,sec=t=>t.toFixed(1)+' s';
+const clamp=(x,a,b)=>Math.max(a,Math.min(b,x)),cur=()=>shots[now];
+const changed=()=>JSON.stringify(shots)!==JSON.stringify(first)||JSON.stringify(film)!==film0;
+function keep(){const s=JSON.stringify({shots,film,now});if(past[past.length-1]!==s)past.push(s);if(past.length>100)past.shift()}
+function say(text,kind){$('guide').textContent=text;$('guide').className=kind||''}
+const HELP='Choose a shot below. Drag the blue ends to trim it. Nothing changes until you save, and the version you started from stays.';
+
+// the same sums as the program: which part of the clip is seen, and where it sits in the film's frame
+function place(){
+  const s=cur(),st=$('stage'),W=D.W,H=D.H,k=Math.min(st.clientWidth/W,st.clientHeight/H),fw=W*k,fh=H*k;
+  const shape=s.fill?W/H:(s.picture||s.w/s.h),cw=Math.min(s.w,s.h*shape)/s.zoom,ch=Math.min(s.h,s.w/shape)/s.zoom;
+  const q=Math.min(fw/cw,fh/ch),bw=cw*q,bh=ch*q,a=Math.abs(s.straighten)*Math.PI/180;
+  const fit=Math.cos(a)+Math.max(s.w/s.h,s.h/s.w)*Math.sin(a);
+  Object.assign($('film').style,{width:fw+'px',height:fh+'px'});$('film').className=s.fill||s.picture?'':'soft';
+  Object.assign($('box').style,{width:bw+'px',height:bh+'px',left:(fw-bw)/2+'px',top:(fh-bh)/2+'px'});
+  Object.assign($('turn').style,{width:s.w*q+'px',height:s.h*q+'px',left:-(s.w*q-bw)*(s.x+1)/2+'px',top:-(s.h*q-bh)*(s.y+1)/2+'px'});
+  v.style.transform=`rotate(${s.straighten}deg) scale(${fit})`;
+  return {rx:s.w*q-bw,ry:s.h*q-bh};
+}
+function draw(){
+  const s=cur(),span=s.to-s.from,at=t=>(t-s.from)/span*100+'%',room=place();
+  $('kept').style.left=$('gin').style.left=at(s.in);$('gout').style.left=at(s.out);$('kept').style.width=(s.out-s.in)/span*100+'%';
+  $('zoom').value=s.zoom;$('zoomv').textContent=Math.round(s.zoom*100)+'%';$('straighten').value=s.straighten;$('straightenv').textContent=s.straighten.toFixed(1)+'°';
+  $('fill').checked=s.fill;$('mute').checked=s.mute;$('drag').textContent=room.rx>1||room.ry>1?'Drag the picture to choose what stays in view.':'The whole picture is in view. Zoom in to move it.';
+  $('earlier').disabled=!now;$('later').disabled=now===shots.length-1;$('remove').disabled=shots.length===1;$('undo').disabled=!past.length;
+  $('sum').textContent=`${D.story}, ${shots.length} shots, ${sec(shots.reduce((t,x)=>t+len(x),0))}`;
+  $('time').textContent=`Shot ${now+1}: ${sec(len(s))}`;
+  for(const k of TEXTS)if($(k).value!==film[k])$(k).value=film[k];$('back').checked=film.back;
+  [...$('strip').children].forEach((b,i)=>{b.classList.toggle('on',i===now);b.setAttribute('aria-pressed',i===now)});
+  const lab=$('strip').children[now];if(lab)label(lab,s,now);
+}
+function label(b,s,i){b.lastChild.textContent='';b.lastChild.append(`${i+1}  ${sec(len(s))} `);
+  if(JSON.stringify(s)!==JSON.stringify(first[s.i])){const e=document.createElement('em');e.textContent='changed';b.lastChild.append(e)}}
+function strip(){
+  $('strip').replaceChildren(...shots.map((s,i)=>{const b=document.createElement('button'),p=document.createElement('video'),t=document.createElement('div');
+    b.className='shot';b.title=s.name;p.muted=true;p.preload='metadata';p.tabIndex=-1;if(clip[s.i])p.src=clip[s.i]+'#t='+((s.in+s.out)/2-s.from).toFixed(2);
+    b.append(p,t);label(b,s,i);b.onclick=()=>{all=false;v.pause();go(i)};return b}));
+}
+function go(i,play){now=clamp(i,0,shots.length-1);const s=cur(),u=clip[s.i];
+  const start=()=>{v.currentTime=s.in-s.from;v.playbackRate=s.speed;v.muted=s.mute;if(play)v.play()};
+  if(u&&v.src!==u){v.src=u;v.onloadedmetadata=start}else if(u)start();
+  draw();$('strip').children[now]?.scrollIntoView({block:'nearest',inline:'nearest'})}
+function edit(f){keep();f(cur());draw()}
+function tick(){const s=cur(),t=v.currentTime+s.from;$('head').style.left=clamp((t-s.from)/(s.to-s.from)*100,0,100)+'%';
+  if(!v.paused&&t>=s.out-.02){if(all&&now<shots.length-1)go(now+1,true);else{all=false;v.pause();v.currentTime=s.in-s.from}}
+  $('play').textContent=v.paused?'Play shot':'Pause';requestAnimationFrame(tick)}
+
+function trim(which,t){const s=cur(),least=D.shortest*s.speed;
+  if(which==='in')s.in=+clamp(t,s.from,s.out-least).toFixed(2);else s.out=+clamp(t,s.in+least,s.to).toFixed(2)}
+for(const [id,which] of [['gin','in'],['gout','out']]){
+  $(id).onpointerdown=e=>{e.stopPropagation();keep();v.pause();all=false;$(id).setPointerCapture(e.pointerId)};
+  $(id).onpointermove=e=>{if(!$(id).hasPointerCapture(e.pointerId))return;const r=$('trim').getBoundingClientRect(),s=cur();
+    trim(which,s.from+(e.clientX-r.left)/r.width*(s.to-s.from));v.currentTime=s[which]-s.from;draw()};
+  $(id).onkeydown=e=>{const d={ArrowLeft:-.1,ArrowRight:.1}[e.key];if(d){e.preventDefault();edit(s=>trim(which,s[which]+d));v.currentTime=cur()[which]-cur().from}}}
+$('trim').onpointerdown=e=>{const r=$('trim').getBoundingClientRect(),s=cur();v.pause();all=false;v.currentTime=(e.clientX-r.left)/r.width*(s.to-s.from)};
+let from;
+$('film').onpointerdown=e=>{const s=cur(),r=place();if(r.rx<=1&&r.ry<=1)return;keep();from={x:e.clientX,y:e.clientY,sx:s.x,sy:s.y,...r};$('film').setPointerCapture(e.pointerId)};
+$('film').onpointermove=e=>{if(!from)return;const s=cur();if(from.rx>1)s.x=+clamp(from.sx-2*(e.clientX-from.x)/from.rx,-1,1).toFixed(3);
+  if(from.ry>1)s.y=+clamp(from.sy-2*(e.clientY-from.y)/from.ry,-1,1).toFixed(3);draw()};
+$('film').onpointerup=$('film').onpointercancel=()=>from=null;
+for(const k of ['zoom','straighten']){$(k).onpointerdown=$(k).onkeydown=keep;$(k).oninput=()=>{cur()[k]=+$(k).value;draw()}}
+$('fill').onchange=()=>edit(s=>s.fill=$('fill').checked);$('mute').onchange=()=>{edit(s=>s.mute=$('mute').checked);v.muted=cur().mute};
+$('reset').onclick=()=>{edit(s=>Object.assign(s,first[s.i]));go(now)};
+$('setin').onclick=()=>edit(s=>trim('in',v.currentTime+s.from));$('setout').onclick=()=>edit(s=>trim('out',v.currentTime+s.from));
+const swap=d=>{keep();[shots[now],shots[now+d]]=[shots[now+d],shots[now]];now+=d;strip();draw()};
+$('earlier').onclick=()=>swap(-1);$('later').onclick=()=>swap(1);
+$('remove').onclick=()=>{keep();shots.splice(now,1);strip();go(Math.min(now,shots.length-1))};
+$('undo').onclick=()=>{const p=JSON.parse(past.pop());({shots,film}=p);strip();go(p.now)};
+$('play').onclick=()=>{const s=cur();if(v.paused){const t=v.currentTime+s.from;if(t<s.in||t>=s.out-.05)v.currentTime=s.in-s.from;v.play()}else{all=false;v.pause()}};
+$('all').onclick=()=>{all=true;go(0,true)};
+for(const k of TEXTS){$(k).onfocus=keep;$(k).oninput=()=>{film[k]=$(k).value;draw()}}$('back').onchange=()=>{keep();film.back=$('back').checked;draw()};
+document.onkeydown=e=>{if(/INPUT|SELECT|BUTTON/.test(e.target.tagName)&&e.key!=='z')return;
+  if(e.key===' '){e.preventDefault();$('play').click()}if(e.key==='z'&&(e.ctrlKey||e.metaKey)&&e.target.type!=='text'&&past.length){e.preventDefault();$('undo').click()}};
+function end(text){done=true;v.pause();document.querySelectorAll('button,input,select').forEach(x=>x.disabled=true);say(text,'ok');scrollTo(0,0)}
+$('save').onclick=async()=>{
+  if(!changed())return say('You have not changed anything yet, so there is nothing to save.');
+  const fields=['in','out','zoom','x','y','straighten','fill','mute'],body={note:film.note.trim()||'edited by hand',title:film.title.trim(),subtitle:film.subtitle.trim(),hook:film.hook.trim(),look:film.look,back_in_time:film.back,
+    shots:shots.map(s=>{const o={i:s.i};for(const k of fields)if(s[k]!==first[s.i][k])o[k]=s[k];return o})};
+  $('save').disabled=true;
+  try{const r=await fetch('save',{method:'POST',body:JSON.stringify(body)}),t=await r.text();
+    if(r.ok)end(`Saved as ${t}. Go back to the Video Studio window: it makes the new preview. You can close this page.`);else{say(t.replace(/^.*needs fixing:/,'This can\'t be saved yet:').replace('write "back_in_time": true','tick "The film may go back in time"'),'err');$('save').disabled=false}
+  }catch{say('Video Studio is no longer running, so this could not be saved. Leave this page open, and start it again from Video Studio.','err');$('save').disabled=false}};
+$('leave').onclick=async()=>{if(changed()&&!confirm('Leave without saving your changes?'))return;try{await fetch('stop',{method:'POST'})}catch{}end('Nothing was saved. You can close this page.')};
+onbeforeunload=e=>{if(!done&&changed())e.preventDefault()};onresize=place;
+
+$('look').append(new Option(`usual for this style (${D.usual})`,''),...D.looks.map(x=>new Option(x,x)));
+$('notes').textContent=['The colour, the titles and the song are not shown here: you see them in the preview.',D.cinema?'Cuts you trim move to the nearest beat of the song.':'',
+  D.sounds?'This film has voices laid over other pictures. They keep their time in the film, so check them in the preview.':''].filter(Boolean).join(' ');
+(async()=>{for(const s of first){say(`Loading shot ${s.i+1} of ${first.length}`);clip[s.i]=URL.createObjectURL(await(await fetch(String(s.i))).blob());if(!s.i)go(0)}
+  strip();draw();say(HELP)})().catch(()=>say('A clip could not be loaded. Close this page and start again from Video Studio.','err'));
+strip();draw();requestAnimationFrame(tick);
+</script></body></html>
