@@ -25,6 +25,8 @@ Drop the clips in `1 Inbox`. The program proposes one folder per event, by date.
 Every story has a number and its own preview: `story_2.json` makes `preview_2.mp4`. None is replaced, so you can always go back.
 Answer `e` after a preview to finish it by hand; saving makes the next number.
 
+A finished film keeps its complete story, so you can change its title or song years later, as long as its clips are still in `7 Archive` or its backup.
+
 ## Where the clips go
 
 | Folder | What it holds |

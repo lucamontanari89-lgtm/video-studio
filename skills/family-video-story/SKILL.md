@@ -40,7 +40,7 @@ Keep this folder out of OneDrive or any synced folder: 4K clips would fill it.
 
 ## 1 Choose
 0. Loose clips in `1 Inbox`: run `group`, show the user the events it proposes, and move them after a yes. `--by day` or `--by month` if they prefer. One event, one film: months of clips in one folder give a weak shortlist.
-1. `scan`, then read `shortlist.md`, the `sheets/shortlist_*.jpg` and `taste.md`. Nothing else. On the sheets each moment has two frames; the first carries its number.
+1. `scan`, then read `shortlist.md`, the `sheets/shortlist_*.jpg` and `taste.md`. Nothing else. On the sheets each moment has four frames, or two when there are more than 40 moments; the first carries its number, the others their second in the clip.
 2. A moment keeps its number for good, also after new clips and a new scan. `quiet` marks a moment without voices or noise: often the tender one.
 3. The shortlist judges sharpness, shake, light, faces, speech and loud moments. It does not know what matters: a flagged moment (dark, shaky, soft) can be the best one, and babies' faces may be missed.
 4. Always search `words.md` for greetings, birthdays, encouragement and first times: the best moment can be in the words, and the score does not know it. `look` at one stretch only if the story has a hole. `scan --overview` makes sheets of everything: only when the user says something is missing.
@@ -57,9 +57,9 @@ Our starting points: 60 to 120 seconds from a normal family day, 12 to 25 shots,
 Send the user at most 10 lines: the sentence, the scenes, the length, what you left out and why, and one question if one really matters (a person, a voice, music). Render the preview in the same turn and send both together. Wait for the answer before the final render.
 
 ## 3 Cut
-Write `story_1.json` in the work folder. Every correction is a new file with the next number, never a change to the old one: its preview is `preview_2.mp4`, its check `film_2.jpg`. Going back means using an older number.
+Write `story_1.json` in the work folder. Every correction is a new file with the next number, never a change to the old one: its preview is `preview_2.mp4`, its check `film_2.jpg`. Going back means using an older number. Give each one a `note`, a few plain words on what changed, such as `"note": "shorter opening"`: the user chooses between versions by it.
 
-    {"title": "Santo Stefano", "subtitle": "26 dicembre 2026", "style": "real", "format": "horizontal",
+    {"note": "first version", "title": "Santo Stefano", "subtitle": "26 dicembre 2026", "style": "real", "format": "horizontal",
      "shots": [{"m": 4}, {"m": 9, "out": 14.5, "into": "dissolve"}, {"clip": "IMG_0101.MOV", "in": 2.0, "out": 6.5}],
      "sounds": [{"clip": "DJI_x.MP4", "in": 30, "out": 42, "at": 15}]}
 
@@ -109,7 +109,7 @@ After the finished film, not before:
 1. `sort --work "<work>"` only lists: what is clearly rubbish, with the reason, and how much goes to the archive. It is strict: an exact copy, or black, blurred or too shaky from start to end, and never a clip with a face, a word or a place in a story. Show the user the list.
 2. A bad clip can be the only record of something. Ask about any the user may want, and have them drag those to `7 Archive`.
 3. After a yes: `sort --work "<work>" --move`. `--undo` brings everything back. Old films can still be rendered again: the program looks in every layer.
-4. Run the backup, then `sort --work "<work>" --backup "<backup folder>"`. It says which archived files have no equal copy there, and when `8 To delete` may be emptied: 30 days after the move, and only with a complete second copy. Never suggest clearing anything, on the PC or on the phone, before both. The user also checks that the cloud has finished uploading.
+4. Run the backup, then `sort --work "<work>" --backup "<backup folder>"`. It says which archived files have no equal copy there, and when `8 To delete` may be emptied: 30 days after the move, and only with a complete second copy. Never suggest clearing anything, on the PC or on the phone, before both. The user also checks that the cloud has finished uploading. Changing the title or the song of an old film needs its clips: say so before anyone deletes archived originals.
 
 ## Reporting
 Short: "31 clips, 14 minutes → 1:35". What the film is about, what to check, next step.

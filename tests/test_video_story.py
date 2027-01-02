@@ -473,9 +473,11 @@ class Film(unittest.TestCase):
             _, text = said(v.go, types.SimpleNamespace(studio=str(d)))
         self.assertIn("Muse", text)
         (d / "9 Studio files" / "festa" / "story.json").write_text('{"title": "Festa: 1", "shots": [{"m": 1}]}')
-        with unittest.mock.patch("builtins.input", side_effect=["", "", "f", "n", "1", "n", "f", "n"]):
+        with unittest.mock.patch("builtins.input", side_effect=["", "", "f", "n", "1", "n", "2", "f", "n"]):
             said(v.go, types.SimpleNamespace(studio=str(d)))
-            said(v.go, types.SimpleNamespace(studio=str(d)))
+            (d / "9 Studio files" / "festa" / "story.json").write_text('{"note": "same again", "title": "Festa: 1", "shots": [{"m": 1}]}')
+            _, text = said(v.go, types.SimpleNamespace(studio=str(d)))
+        self.assertIn("1 shots  same again", text)                                  # versions are chosen by their note
         self.assertEqual(len(list((d / "2 Films").glob("*Festa 1*.mp4"))), 2)       # the second never replaces the first
         kept = json.loads(next((d / "9 Studio files" / "festa").glob("film *.json")).read_text("utf-8"))
         self.assertEqual(kept["shots"][0]["clip"], "DJI_20260601100000_A.MP4")      # the film can be made again without the shortlist

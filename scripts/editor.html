@@ -50,15 +50,16 @@ label.tick{display:flex;gap:8px;align-items:center}
 <label class="tick"><input type="checkbox" id="mute"> Without the sound of this clip</label>
 <button id="reset">Put this shot back as it was</button>
 <h2>Film</h2>
+<label>What changed in this version<input type="text" id="note" placeholder="for example: shorter opening"></label>
 <label>Title<input type="text" id="title"></label><label>Line under the title<input type="text" id="subtitle"></label><label>Text on the first shot<input type="text" id="hook"></label>
 <label>Colour<select id="look"></select></label>
 <label class="tick"><input type="checkbox" id="back"> The film may go back in time</label>
 <p id="notes" style="color:var(--muted);font-size:13px"></p>
 </aside></main><div id="strip"></div>
 <script>
-const D=__DATA__,$=id=>document.getElementById(id),v=$('v'),TEXTS=['title','subtitle','hook','look'];
+const D=__DATA__,$=id=>document.getElementById(id),v=$('v'),TEXTS=['note','title','subtitle','hook','look'];
 const first=D.shots.map(s=>({...s}));
-let shots=D.shots.map(s=>({...s})),now=0,all=false,past=[],done=false,film={title:D.title,subtitle:D.subtitle,hook:D.hook,look:D.look,back:D.back_in_time};
+let shots=D.shots.map(s=>({...s})),now=0,all=false,past=[],done=false,film={note:'',title:D.title,subtitle:D.subtitle,hook:D.hook,look:D.look,back:D.back_in_time};
 const clip={},film0=JSON.stringify(film),len=s=>(s.out-s.in)/s.speed,sec=t=>t.toFixed(1)+' s';
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x)),cur=()=>shots[now];
 const changed=()=>JSON.stringify(shots)!==JSON.stringify(first)||JSON.stringify(film)!==film0;
@@ -135,7 +136,7 @@ document.onkeydown=e=>{if(/INPUT|SELECT|BUTTON/.test(e.target.tagName)&&e.key!==
 function end(text){done=true;v.pause();document.querySelectorAll('button,input,select').forEach(x=>x.disabled=true);say(text,'ok');scrollTo(0,0)}
 $('save').onclick=async()=>{
   if(!changed())return say('You have not changed anything yet, so there is nothing to save.');
-  const fields=['in','out','zoom','x','y','straighten','fill','mute'],body={title:film.title.trim(),subtitle:film.subtitle.trim(),hook:film.hook.trim(),look:film.look,back_in_time:film.back,
+  const fields=['in','out','zoom','x','y','straighten','fill','mute'],body={note:film.note.trim()||'edited by hand',title:film.title.trim(),subtitle:film.subtitle.trim(),hook:film.hook.trim(),look:film.look,back_in_time:film.back,
     shots:shots.map(s=>{const o={i:s.i};for(const k of fields)if(s[k]!==first[s.i][k])o[k]=s[k];return o})};
   $('save').disabled=true;
   try{const r=await fetch('save',{method:'POST',body:JSON.stringify(body)}),t=await r.text();

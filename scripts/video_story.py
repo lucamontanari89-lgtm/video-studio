@@ -435,7 +435,8 @@ def scan(a):
     shots = []
     for m in moments:
         d = m["out"] - m["in"]
-        shots += [(*src[m["clip"]], m["in"] + d * .2, f"{m['n']}"), (*src[m["clip"]], m["in"] + d * .75, clock(d))]
+        spots = (.1, .37, .63, .9) if len(moments) <= 40 else (.2, .75)      # four frames show who leaves the picture; a big event stays readable
+        shots += [(*src[m["clip"]], m["in"] + d * k, str(m["n"]) if k == spots[0] else clock(m["in"] + d * k)) for k in spots]
     sheets(shots, work / "sheets" / "shortlist", 40)
     if a.overview:
         shots = []
@@ -942,7 +943,7 @@ def check_story(st, clips):
 PLACES = {"top": .12, "middle": .5, "bottom": .86}
 # every field a story may use: a range, a kind, or a list of words. Nothing else reaches the program
 LONG = (0, 86400)
-FILM = {"title": str, "subtitle": str, "title_on": int, "title_place": PLACES, "hook": str, "hook_place": PLACES, "style": STYLES,
+FILM = {"note": str, "title": str, "subtitle": str, "title_on": int, "title_place": PLACES, "hook": str, "hook_place": PLACES, "style": STYLES,
         "format": SIZES, "look": LOOKS, "music": dict, "shots": list, "sounds": list, "back_in_time": bool}
 MUSIC = {"file": str, "at": LONG, "from": LONG, "level": (-40, -6), "duck": (0, 30), "bpm": (40, 220)}
 SOUND = {"clip": str, "in": LONG, "out": LONG, "at": LONG, "gain": (-30, 20)}
@@ -1338,7 +1339,7 @@ def small_copy(job):
 def revise(st, shown, edits):
     """The next version of a story from what the page sends: [{"i": shot of the old story, changed fields}] and the film's texts."""
     new = {k: v for k, v in st.items() if k != "shots"}
-    for k in ("title", "subtitle", "hook", "look", "back_in_time"):
+    for k in ("note", "title", "subtitle", "hook", "look", "back_in_time"):
         if k in edits:
             new[k] = edits[k]
             if edits[k] in ("", False, None):
@@ -1493,7 +1494,15 @@ def go(a):
         return show(str(work))
     n = max(have)
     if len(have) > 1:
-        n = int(ask(f"Which version of the story? {', '.join(map(str, have))}", [str(x) for x in have], str(n)))
+        for k, f in have.items():
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    st = load_story(f)
+                what = f"{len(st['shots'])} shots  {st.get('note', '')}"
+            except SystemExit:
+                what = "has mistakes"
+            print(f"  {k}  {dt.datetime.fromtimestamp(f.stat().st_mtime):%d/%m %H:%M}  {what}")
+        n = int(ask("Which version of the story?", [str(x) for x in have], str(n)))
     while True:
         story, preview = have[n], work / f"preview_{n}.mp4"
         st = load_story(story)
