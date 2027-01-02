@@ -80,19 +80,19 @@ How to choose a cut:
 ## 4 The cinema style
 For "cinematic", "Tom Baker", or when the user gives a song and wants it to lead. It needs `music.file`; if there is none, ask for one.
 
-    {"style": "cinema", "format": "vertical", "hook": "A Sunday with Dad", "title": "Seven months", "subtitle": "January 2027",
+    {"style": "cinema", "format": "horizontal", "hook": "A Sunday with Dad", "title": "Seven months", "subtitle": "January 2027",
      "music": {"file": "song.mp3", "at": 2.5},
-     "shots": [{"m": 2}, {"m": 5, "beats": 2}, {"m": 6, "beats": 2}, {"m": 9, "beats": 6, "push": 1.05}, {"m": 14, "speed": 0.9}]}
+     "shots": [{"m": 2}, {"m": 5, "beats": 4}, {"m": 6, "beats": 2}, {"m": 9, "beats": 8, "push": 1.05}, {"m": 14, "speed": 0.9}]}
 
 The program finds the beat and moves each cut onto it, never inside a sentence. It also sets the look, keeps voices under the song and puts the title on the last shot. Your part is the directing:
-- **Open raw, then turn to cinema.** First shot: 2 to 3 seconds of plain phone picture with its real sound, ideally vertical, with the parent or the camera in it, and the `hook`. The song comes in on the next shot (`at`: the length of the first one; its first beat falls on that cut).
-- **Then wide pictures.** In a vertical film they stay wide, on black: that contrast with the opening is the effect. Do not `fill` them.
-- **Pace in waves.** Two to four quick details (1 to 2 beats) lead to a face or a hug that gets 4 to 8. Never the same length three times in a row. At 108 beats a minute, 2 beats are 1.1 seconds and 8 are 4.4.
+- **Open raw, then turn to cinema.** First shot: 2 to 3 seconds of plain phone picture with its real sound, with the parent or the camera in it. The song comes in on the next shot (`at`: the length of the first one; its first beat falls on that cut).
+- **Horizontal, no black bars,** unless the user asks for a phone film. In a `vertical` film wide pictures stay wide, on black: that contrast with the opening is the effect, so do not `fill` them.
+- **Pace in waves, calm in the middle.** Most shots get 4 to 8 beats; a few quick details (1 to 2 beats) lead to a face or a hug. Never the same length three times in a row. At 108 beats a minute, 2 beats are 1.1 seconds and 8 are 4.4.
 - **Texture between faces:** leaves, light, hands, food, a window, something out of focus in front. Choose low sun, lamps, shade and silhouettes over flat daylight.
 - **One breath** of 3 to 4 seconds about two thirds in.
 - **End** on a wide or quiet picture: someone walking away, a silhouette, a look into the camera. At least 5 seconds, `speed` 0.9, so the title has room.
 - `push` on two shots at most, on a still face.
-- About a minute, 20 to 30 shots. Tom Baker's own are 8 to 19 seconds and faster; go there only if asked.
+- About a minute, 15 to 25 shots. One title is enough: `hook` only if the user wants it. Tom Baker's own are 8 to 19 seconds and faster; go there only if asked.
 - Inspired by, never copied: no LUT, music or footage of his.
 
 On the first cinema film send the preview in `cinema` and offer `warm` as the alternative; write the answer in `taste.md`.
