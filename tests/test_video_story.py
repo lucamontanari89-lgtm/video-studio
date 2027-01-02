@@ -395,7 +395,7 @@ class Film(unittest.TestCase):
         self.assertLess(np.median(off), .03)
 
     def test_plain_film_fades_its_title_on_a_short_shot(self):
-        out, info, text = self.film(title="Test", shots=[{"clip": "DJI_20260601100000_A.MP4", "in": 4, "out": 7},
+        out, info, text = self.film(title="Autumn", shots=[{"clip": "DJI_20260601100000_A.MP4", "in": 4, "out": 7},
                                                          {"clip": "DJI_20260602100000_B.MP4", "in": 4, "out": 7, "into": "dissolve"}])
         self.assertIn("length as planned", text)
         self.assertEqual((info["w"], info["h"]), (1280, 720))
