@@ -1,6 +1,6 @@
 {
   "name": "video-studio",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "Turn a folder of family clips into one short, finished film: a program on your computer finds the best moments and renders, Claude or another AI directs. Original clips are never changed.",
   "author": {
     "name": "Video Studio"

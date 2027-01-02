@@ -207,6 +207,21 @@ class Layers(unittest.TestCase):
         d = self.root / name / "party"
         return {p.name for p in d.iterdir()} if d.exists() else set()
 
+    def test_a_moved_studio_still_finds_its_clips(self):
+        new = self.root / "moved"
+        new.mkdir()
+        for d in ("1 Inbox", "9 Studio files"):
+            (self.root / d).rename(new / d)
+        inbox = v.load_catalog(new / "9 Studio files" / "party")[0]
+        self.assertEqual(inbox, (new / "1 Inbox" / "party").resolve())
+        self.assertTrue(v.find(inbox, "a.mp4").exists())
+
+    def test_a_backup_in_the_same_synced_folder_does_not_count(self):
+        inbox = self.root / "OneDrive - Home" / "Studio" / "1 Inbox" / "party"
+        with self.assertRaisesRegex(SystemExit, "another disk"):
+            v.second_copy(inbox, self.root / "OneDrive - Home" / "Backup")
+        self.assertEqual(v.second_copy(inbox, self.root / "disk"), ([], 0))
+
     def test_listing_moves_nothing(self):
         before = self.files("1 Inbox")
         text = self.sort(False)

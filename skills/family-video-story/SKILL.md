@@ -36,7 +36,7 @@ Do not read the program's source to use it. A second scan reuses what it already
       9 Studio files/<event>/   work folder: shortlist, sheets, story.json, preview
       9 Studio files/taste.md   what the user likes, one line each
 
-Keep this folder out of OneDrive or any synced folder: 4K clips would fill it.
+If this folder is in OneDrive or another synced folder: check the free space there, set it to "Always keep on this device", and remember that a deletion syncs too. The backup must then be on another disk: a copy in the same cloud folder is not a second copy.
 
 ## 1 Choose
 0. Loose clips in `1 Inbox`: run `group`, show the user the events it proposes, and move them after a yes. `--by day` or `--by month` if they prefer. One event, one film: months of clips in one folder give a weak shortlist.
