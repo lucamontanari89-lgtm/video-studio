@@ -818,6 +818,8 @@ def on_beat(shots, clips, grid, fps, D):
         goal = end = pos + round((s["out"] - s["in"]) / speed * fps)
         talk = [] if s.get("mute") or speed < SLOWEST_SOUND else [(b + BEFORE, e - AFTER) for b, e, _ in c["speech"]]
         spoken = any(b < s["out"] and e > s["in"] for b, e in talk)
+        after = shots[i + 1] if nxt is not None else {}
+        limit = after["in"] if after.get("clip") == s["clip"] and after["in"] >= s["out"] - .01 else c["seconds"]   # never show a moment twice
         half = D / 2 if nxt == "dissolve" else 0                        # the middle of a dissolve falls on the beat
         marks = [round(t * fps + half) for t in grid]
         if s.get("beats"):
@@ -827,7 +829,7 @@ def on_beat(shots, clips, grid, fps, D):
             good = []
             for f in marks:
                 out = s["in"] + (f - pos) / fps * speed
-                if (f - pos >= .4 * fps and out <= c["seconds"] and not any(b < out < e for b, e in talk)
+                if (f - pos >= .4 * fps and out <= limit + .001 and not any(b < out < e for b, e in talk)
                         and (s.get("beats") or not spoken or out >= s["out"] - .05)):
                     good.append(f)
             f = min(good, key=lambda f: abs(f - goal), default=None)
@@ -861,9 +863,16 @@ def steps_back(before, s, clips):
     return max(0, (a.date() - b.date()).days), a > b, "unreliable" not in clips[before["clip"]]["date_from"] + clips[s["clip"]]["date_from"]
 
 
+OPENING, NOBODY = 10, 3          # seconds: a longer opening, or a shot without a face for longer, is worth a look
+
+
 def warnings(shots, clips, fps, W, H):
     """Things that are allowed but worth a second look."""
     same_day = []
+    people = any(x["faces"] for s in shots for x in clips[s["clip"]]["track"])       # no face anywhere: nothing to judge by
+    opening = (shots[0]["out"] - shots[0]["in"]) / shots[0].get("speed", 1)
+    if opening > OPENING:
+        print(f"shot 1: the opening lasts {opening:.0f} s, check it doesn't stand still")
     for i, s in enumerate(shots):
         c, n, speed = clips[s["clip"]], i + 1, s.get("speed", 1)
         if i:
@@ -874,9 +883,23 @@ def warnings(shots, clips, fps, W, H):
                 same_day.append(str(n))
         if speed < 1 and c["fps"] * speed < fps - .5:
             print(f"shot {n}: {c['fps']:g} fps slowed to {speed} may stutter")
+        seen = c["track"][int(s["in"] * 2):math.ceil(s["out"] * 2)]
+        alone = run_ = 0
+        for k, x in enumerate(seen, int(s["in"] * 2)):       # faces are looked for on every second row, once a second
+            if not k % 2:
+                run_ = 0 if x["faces"] else run_ + 1
+                alone = max(alone, run_)
+        if people and alone / speed > NOBODY:
+            print(f"shot {n}: no face for {alone / speed:.0f} s, check the subject is in it")
         big = (max if s.get("fill") else min)(W / c["w"], H / c["h"]) * s.get("zoom", 1)
         if big > 1.4:
             print(f"shot {n}: enlarged {big:.1f} times, may look soft")
+    last = shots[-1]
+    look_ = lambda s: clips[s["clip"]]["track"][int((s["in"] + s["out"]))]["print"]     # the picture half way through
+    for i, s in enumerate(shots[:-1], 1):
+        if (min(s["out"], last["out"]) - max(s["in"], last["in"]) > .5 if s["clip"] == last["clip"] else (look_(s) ^ look_(last)).bit_count() <= 5):
+            print(f"shot {len(shots)}: the ending repeats shot {i}")
+            break
     if same_day:
         print(f"goes back within the same day: shot {', '.join(same_day)}")
 
@@ -1361,6 +1384,8 @@ def revise(st, shown, edits):
         if "in" in e or "out" in e:
             s.update({k: e.get(k, shown[e["i"]][k]) for k in ("in", "out")})
             s.pop("beats", None)                            # a length chosen by hand wins; the cut still falls on the nearest beat
+        if any(x["i"] == e["i"] for x in edits["shots"][:len(new["shots"])]):
+            s.pop("into", None)                             # the second piece of a split shot follows with a plain cut
         new["shots"].append(s)
     order = [e["i"] for e in edits["shots"]]
     if st.get("title_on", 0) > 0:                           # the title stays with its shot
@@ -1369,8 +1394,12 @@ def revise(st, shown, edits):
             new["title_on"] = order.index(st["title_on"] - 1) + 1
     if order and st.get("music", {}).get("at"):             # the song still starts where the opening ends
         length = lambda s: (s["out"] - s["in"]) / s.get("speed", 1)
-        first = {**shown[order[0]], **{k: v for k, v in edits["shots"][0].items() if k in CHANGES}}
-        new["music"] = {**st["music"], "at": round(max(.1, st["music"]["at"] + length(first) - length(shown[0])), 3)}
+        opening = 0
+        for e in edits["shots"]:                            # a split opening is still one opening
+            if e["i"] != order[0]:
+                break
+            opening += length({**shown[e["i"]], **{k: v for k, v in e.items() if k in CHANGES}})
+        new["music"] = {**st["music"], "at": round(max(.1, st["music"]["at"] + opening - length(shown[0])), 3)}
     return new
 
 

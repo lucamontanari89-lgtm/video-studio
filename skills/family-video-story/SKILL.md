@@ -50,6 +50,7 @@ If this folder is in OneDrive or another synced folder: check the free space the
 Find the one thing the day was about, in one sentence. A film about "grandma meets the baby" beats "Boxing Day, all of it". Then shape it:
 - **Open** on a place or an arrival, with real sound. **Middle:** two to four small scenes. **End** on a quiet or tender picture, not on the last clip by the clock.
 - Keep the order of the day unless the story clearly gains. Across days or months keep it always: children change, and going back breaks the story. The render stops on a step back of a day or more: change the order, or write `"back_in_time": true` if the user wants it. Within one day it only mentions it.
+- Limits: the opening never stands still for more than 10 seconds; the subject is in every shot (3 seconds at most without), checked on the sheets; the ending shows something the film has not shown yet.
 - In each scene go from the wide view to a face to a detail (hands, food, a toy), then a reaction.
 
 Our starting points: 60 to 120 seconds from a normal family day, 12 to 25 shots, 3 to 6 seconds each, longer when someone is speaking or a moment is unfolding. Use less than a tenth of a long recording. If the material is thin, make a shorter film.
@@ -78,7 +79,7 @@ How to choose a cut:
 - Never cut inside a word. Cut in a pause, leave a little air, and stay past the punchline for the reaction ([video-use](https://github.com/browser-use/video-use)).
 
 ## 4 The cinema style
-For "cinematic", "Tom Baker", or when the user gives a song and wants it to lead. It needs `music.file`; if there is none, ask for one.
+For "cinematic", or when the user gives a song and wants it to lead. It needs `music.file`; if there is none, ask for one.
 
     {"style": "cinema", "format": "horizontal", "hook": "A Sunday with Dad", "title": "Seven months", "subtitle": "January 2027",
      "music": {"file": "song.mp3", "at": 2.5},
@@ -92,15 +93,14 @@ The program finds the beat and moves each cut onto it, never inside a sentence. 
 - **One breath** of 3 to 4 seconds about two thirds in.
 - **End** on a wide or quiet picture: someone walking away, a silhouette, a look into the camera. At least 5 seconds, `speed` 0.9, so the title has room.
 - `push` on two shots at most, on a still face.
-- About a minute, 15 to 25 shots. One title is enough: `hook` only if the user wants it. Tom Baker's own are 8 to 19 seconds and faster; go there only if asked.
-- Inspired by, never copied: no LUT, music or footage of his.
+- About a minute, 15 to 25 shots. One title is enough: `hook` only if the user wants it. Shorter and faster only if asked.
 
 On the first cinema film send the preview in `cinema` and offer `warm` as the alternative; write the answer in `taste.md`.
 
 ## 5 Preview, then film
-1. Render with `--preview` (720p). Read what it prints: planned length, loudness near -16 LUFS, any black, frozen or silent stretch. Open `film_1.jpg` (start and end of every shot): no cut-off heads, no blur, no two near-identical shots in a row, title readable and off the faces. Read its notes on stutter, enlarged pictures and cuts off the beat. Fix only real faults, and render again at most once.
+1. Render with `--preview` (720p). Read what it prints: planned length, loudness near -16 LUFS, any black, frozen or silent stretch. Open `film_1.jpg` (start and end of every shot): no cut-off heads, no blur, no two near-identical shots in a row, title readable and off the faces. Read its notes on stutter, enlarged pictures, cuts off the beat, a long opening, shots with no face and a repeated ending. Fix only real faults, and render again at most once.
 2. Send the preview with one line on the story, and say what you could not judge: music, laughter, timing of a joke.
-3. Apply the user's changes by shot number in the next story. For small trims and framing they can do it themselves: double-click `Video Studio.cmd`, choose the event and answer `e`. The page saves the next story. Then render without `--preview` (1080p) into `2 Films/<date> <title>.mp4`. It never replaces a film: a corrected one needs a new name. Finished films carry the title and the filming date, never the place.
+3. Apply the user's changes by shot number in the next story. For small trims, splitting a shot and framing they can do it themselves: double-click `Video Studio.cmd`, choose the event and answer `e`. The page saves the next story. Then render without `--preview` (1080p) into `2 Films/<date> <title>.mp4`. It never replaces a film: a corrected one needs a new name. Finished films carry the title and the filming date, never the place.
 4. If the user corrects the same thing twice, propose one line for `taste.md`.
 5. At the end run the user's backup, if `NOTES.md` names one.
 

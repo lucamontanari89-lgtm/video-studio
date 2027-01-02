@@ -39,7 +39,7 @@ label.tick{display:flex;gap:8px;align-items:center}
 <main><section id="work">
 <div id="stage"><div id="film"><div id="box"><div id="turn"><video id="v" playsinline></video></div></div></div></div>
 <div id="trim"><div id="kept"></div><button class="grip" id="gin" aria-label="Start of the shot"></button><button class="grip" id="gout" aria-label="End of the shot"></button><div id="head"></div></div>
-<div class="row"><button id="play">Play shot</button><button id="setin">Start here</button><button id="setout">End here</button>
+<div class="row"><button id="play">Play shot</button><button id="setin">Start here</button><button id="setout">End here</button><button id="split">Split here</button>
 <button id="earlier">Move earlier</button><button id="later">Move later</button><button id="remove">Remove</button><small id="time"></small></div>
 </section><aside>
 <h2>Framing</h2>
@@ -65,7 +65,7 @@ const clamp=(x,a,b)=>Math.max(a,Math.min(b,x)),cur=()=>shots[now];
 const changed=()=>JSON.stringify(shots)!==JSON.stringify(first)||JSON.stringify(film)!==film0;
 function keep(){const s=JSON.stringify({shots,film,now});if(past[past.length-1]!==s)past.push(s);if(past.length>100)past.shift()}
 function say(text,kind){$('guide').textContent=text;$('guide').className=kind||''}
-const HELP='Choose a shot below. Drag the blue ends to trim it. Nothing changes until you save, and the version you started from stays.';
+const HELP='Choose a shot below. Drag the blue ends to trim it, or split it to cut out the middle. Nothing changes until you save, and the version you started from stays.';
 
 // the same sums as the program: which part of the clip is seen, and where it sits in the film's frame
 function place(){
@@ -122,7 +122,10 @@ $('film').onpointermove=e=>{if(!from)return;const s=cur();if(from.rx>1)s.x=+clam
 $('film').onpointerup=$('film').onpointercancel=()=>from=null;
 for(const k of ['zoom','straighten']){$(k).onpointerdown=$(k).onkeydown=keep;$(k).oninput=()=>{cur()[k]=+$(k).value;draw()}}
 $('fill').onchange=()=>edit(s=>s.fill=$('fill').checked);$('mute').onchange=()=>{edit(s=>s.mute=$('mute').checked);v.muted=cur().mute};
-$('reset').onclick=()=>{edit(s=>Object.assign(s,first[s.i]));go(now)};
+$('reset').onclick=()=>{keep();const s=cur();shots=shots.filter(x=>x===s||x.i!==s.i);now=shots.indexOf(s);Object.assign(s,first[s.i]);strip();go(now)};
+$('split').onclick=()=>{const s=cur(),t=+(v.currentTime+s.from).toFixed(2),least=D.shortest*s.speed;
+  if(t-s.in<least||s.out-t<least)return say(`Move the line further from the ends: each piece needs at least ${sec(D.shortest)}.`,'err');
+  keep();all=false;v.pause();shots.splice(now+1,0,{...s,in:t});s.out=t;strip();go(now+1);say('Split in two. Trim or remove either piece. Undo joins them again.')};
 $('setin').onclick=()=>edit(s=>trim('in',v.currentTime+s.from));$('setout').onclick=()=>edit(s=>trim('out',v.currentTime+s.from));
 const swap=d=>{keep();[shots[now],shots[now+d]]=[shots[now+d],shots[now]];now+=d;strip();draw()};
 $('earlier').onclick=()=>swap(-1);$('later').onclick=()=>swap(1);
