@@ -962,6 +962,9 @@ def check_story(st, clips):
             errs.append(f"title_on must be a shot from 1 to {len(st['shots'])}, or -1 for the last")
         elif st.get("hook") and text_shot(st) == 0:
             errs.append("the hook and the title are both on shot 1")
+    for i, s in enumerate(st["shots"][1:], 2):
+        if s.get("into") == "dissolve" and all("in" in x and "out" in x for x in st["shots"][i - 2:i]) and min((x["out"] - x["in"]) / x.get("speed", 1) for x in st["shots"][i - 2:i]) < 1:
+            errs.append(f"shot {i}: a soft transition needs 1 second on both shots")
     mistakes(errs)
     length = sum((s["out"] - s["in"]) / s.get("speed", 1) for s in st["shots"])
     for what, at in (("the music", st.get("music", {}).get("at", 0)), *((f"sound {i}", s["at"]) for i, s in enumerate(st.get("sounds", []), 1))):
@@ -1354,7 +1357,7 @@ def review(out, total, starts, shots, sheet):
 
 # ---------------------------------------------------------------- edit: a page on this computer to finish by hand
 
-CHANGES = ("in", "out", "zoom", "x", "y", "straighten", "fill", "mute")
+CHANGES = ("in", "out", "zoom", "x", "y", "straighten", "fill", "mute", "speed", "into")
 
 
 def small_copy(job):
@@ -1381,11 +1384,14 @@ def revise(st, shown, edits):
     new["shots"] = []
     for e in edits["shots"]:
         s = {**st["shots"][e["i"]], **{k: e[k] for k in CHANGES if k in e}}
+        if "speed" in e:
+            s.pop("beats", None)                            # the same footage, faster or slower
         if "in" in e or "out" in e:
             s.update({k: e.get(k, shown[e["i"]][k]) for k in ("in", "out")})
             s.pop("beats", None)                            # a length chosen by hand wins; the cut still falls on the nearest beat
         if any(x["i"] == e["i"] for x in edits["shots"][:len(new["shots"])]):
-            s.pop("into", None)                             # the second piece of a split shot follows with a plain cut
+            if "into" not in e:
+                s.pop("into", None)                         # the second piece of a split shot follows with a plain cut
         new["shots"].append(s)
     order = [e["i"] for e in edits["shots"]]
     if st.get("title_on", 0) > 0:                           # the title stays with its shot
@@ -1423,7 +1429,7 @@ def edit(a):
         ratio = c["w"] / c["h"] / (W / H)
         shots.append({"i": i, "name": Path(s["clip"]).name, "from": start, "to": round(end, 2), "w": c["w"], "h": c["h"], "in": s["in"], "out": s["out"],
                       "zoom": s.get("zoom", 1), "x": s.get("x", 0), "y": s.get("y", 0), "straighten": s.get("straighten", 0), "mute": s.get("mute", False),
-                      "fill": s.get("fill", .7 < ratio < 1.35), "picture": s.get("picture"), "speed": s.get("speed", 1)})
+                      "fill": s.get("fill", .7 < ratio < 1.35), "picture": s.get("picture"), "speed": s.get("speed", 1), "into": s.get("into", "cut")})
     unique = list({j[4]: j for j in jobs}.values())
     with ThreadPoolExecutor(2) as ex:
         for n, _ in enumerate(ex.map(small_copy, unique), 1):

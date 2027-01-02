@@ -47,6 +47,9 @@ label.tick{display:flex;gap:8px;align-items:center}
 <label><span>Straighten <i id="straightenv"></i></span><input type="range" id="straighten" min="-10" max="10" step="0.1"></label>
 <label class="tick"><input type="checkbox" id="fill"> Fill the whole frame</label>
 <p id="drag" style="color:var(--muted);font-size:13px;margin:0 0 10px">Drag the picture to choose what stays in view.</p>
+<h2>Speed and transition</h2>
+<label>Speed<select id="speed"></select></label>
+<label>Comes in with<select id="into"><option value="cut">A plain cut</option><option value="dissolve">A soft transition</option><option value="black">A fade through black</option></select></label>
 <label class="tick"><input type="checkbox" id="mute"> Without the sound of this clip</label>
 <button id="reset">Put this shot back as it was</button>
 <h2>Film</h2>
@@ -60,7 +63,7 @@ label.tick{display:flex;gap:8px;align-items:center}
 const D=__DATA__,$=id=>document.getElementById(id),v=$('v'),TEXTS=['note','title','subtitle','hook','look'];
 const first=D.shots.map(s=>({...s}));
 let shots=D.shots.map(s=>({...s})),now=0,all=false,past=[],done=false,film={note:'',title:D.title,subtitle:D.subtitle,hook:D.hook,look:D.look,back:D.back_in_time};
-const clip={},film0=JSON.stringify(film),len=s=>(s.out-s.in)/s.speed,sec=t=>t.toFixed(1)+' s';
+const clip={},film0=JSON.stringify(film),len=s=>(s.out-s.in)/s.speed,silent=s=>s.mute||s.speed<.8,total=()=>shots.reduce((t,x,i)=>t+len(x)-(i&&x.into==='dissolve'?.8:0),0),sec=t=>t.toFixed(1)+' s';
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x)),cur=()=>shots[now];
 const changed=()=>JSON.stringify(shots)!==JSON.stringify(first)||JSON.stringify(film)!==film0;
 function keep(){const s=JSON.stringify({shots,film,now});if(past[past.length-1]!==s)past.push(s);if(past.length>100)past.shift()}
@@ -83,9 +86,9 @@ function draw(){
   const s=cur(),span=s.to-s.from,at=t=>(t-s.from)/span*100+'%',room=place();
   $('kept').style.left=$('gin').style.left=at(s.in);$('gout').style.left=at(s.out);$('kept').style.width=(s.out-s.in)/span*100+'%';
   $('zoom').value=s.zoom;$('zoomv').textContent=Math.round(s.zoom*100)+'%';$('straighten').value=s.straighten;$('straightenv').textContent=s.straighten.toFixed(1)+'°';
-  $('fill').checked=s.fill;$('mute').checked=s.mute;$('drag').textContent=room.rx>1||room.ry>1?'Drag the picture to choose what stays in view.':'The whole picture is in view. Zoom in to move it.';
+  $('speed').value=s.speed;$('into').value=now?s.into:'cut';$('into').disabled=!now;$('fill').checked=s.fill;$('mute').checked=s.mute;$('drag').textContent=room.rx>1||room.ry>1?'Drag the picture to choose what stays in view.':'The whole picture is in view. Zoom in to move it.';
   $('earlier').disabled=!now;$('later').disabled=now===shots.length-1;$('remove').disabled=shots.length===1;$('undo').disabled=!past.length;
-  $('sum').textContent=`${D.story}, ${shots.length} shots, ${sec(shots.reduce((t,x)=>t+len(x),0))}`;
+  $('sum').textContent=`${D.story}, ${shots.length} shots, ${sec(total())}`;
   $('time').textContent=`Shot ${now+1}: ${sec(len(s))}`;
   for(const k of TEXTS)if($(k).value!==film[k])$(k).value=film[k];$('back').checked=film.back;
   [...$('strip').children].forEach((b,i)=>{b.classList.toggle('on',i===now);b.setAttribute('aria-pressed',i===now)});
@@ -99,7 +102,7 @@ function strip(){
     b.append(p,t);label(b,s,i);b.onclick=()=>{all=false;v.pause();go(i)};return b}));
 }
 function go(i,play){now=clamp(i,0,shots.length-1);const s=cur(),u=clip[s.i];
-  const start=()=>{v.currentTime=s.in-s.from;v.playbackRate=s.speed;v.muted=s.mute;if(play)v.play()};
+  const start=()=>{v.currentTime=s.in-s.from;v.playbackRate=s.speed;v.muted=silent(s);if(play)v.play()};
   if(u&&v.src!==u){v.src=u;v.onloadedmetadata=start}else if(u)start();
   draw();$('strip').children[now]?.scrollIntoView({block:'nearest',inline:'nearest'})}
 function edit(f){keep();f(cur());draw()}
@@ -121,11 +124,16 @@ $('film').onpointermove=e=>{if(!from)return;const s=cur();if(from.rx>1)s.x=+clam
   if(from.ry>1)s.y=+clamp(from.sy-2*(e.clientY-from.y)/from.ry,-1,1).toFixed(3);draw()};
 $('film').onpointerup=$('film').onpointercancel=()=>from=null;
 for(const k of ['zoom','straighten']){$(k).onpointerdown=$(k).onkeydown=keep;$(k).oninput=()=>{cur()[k]=+$(k).value;draw()}}
-$('fill').onchange=()=>edit(s=>s.fill=$('fill').checked);$('mute').onchange=()=>{edit(s=>s.mute=$('mute').checked);v.muted=cur().mute};
+$('fill').onchange=()=>edit(s=>s.fill=$('fill').checked);$('mute').onchange=()=>{edit(s=>s.mute=$('mute').checked);v.muted=silent(cur())};
+for(const x of [...new Set([.5,.8,1,1.25,1.5,2,...first.map(s=>s.speed)])].sort((a,b)=>a-b))$('speed').append(new Option(x===1?'Normal':x+'×'+(x<.8?' (silent)':''),x));
+$('speed').onchange=()=>{const x=+$('speed').value,s=cur();
+  if((s.out-s.in)/x<D.shortest){draw();return say(`This piece is too short to play that fast: it needs at least ${sec(D.shortest)} on screen.`,'err')}
+  edit(s=>s.speed=x);v.playbackRate=x;v.muted=silent(cur());say(x<1?'Slowed down. It is smooth only for clips filmed at 50 or 60 frames a second: check the preview.':HELP)};
+$('into').onchange=()=>edit(s=>s.into=$('into').value);
 $('reset').onclick=()=>{keep();const s=cur();shots=shots.filter(x=>x===s||x.i!==s.i);now=shots.indexOf(s);Object.assign(s,first[s.i]);strip();go(now)};
 $('split').onclick=()=>{const s=cur(),t=+(v.currentTime+s.from).toFixed(2),least=D.shortest*s.speed;
   if(t-s.in<least||s.out-t<least)return say(`Move the line further from the ends: each piece needs at least ${sec(D.shortest)}.`,'err');
-  keep();all=false;v.pause();shots.splice(now+1,0,{...s,in:t});s.out=t;strip();go(now+1);say('Split in two. Trim or remove either piece. Undo joins them again.')};
+  keep();all=false;v.pause();shots.splice(now+1,0,{...s,in:t,into:'cut'});s.out=t;strip();go(now+1);say('Split in two. Trim or remove either piece. Undo joins them again.')};
 $('setin').onclick=()=>edit(s=>trim('in',v.currentTime+s.from));$('setout').onclick=()=>edit(s=>trim('out',v.currentTime+s.from));
 const swap=d=>{keep();[shots[now],shots[now+d]]=[shots[now+d],shots[now]];now+=d;strip();draw()};
 $('earlier').onclick=()=>swap(-1);$('later').onclick=()=>swap(1);
@@ -139,8 +147,9 @@ document.onkeydown=e=>{if(/INPUT|SELECT|BUTTON/.test(e.target.tagName)&&e.key!==
 function end(text){done=true;v.pause();document.querySelectorAll('button,input,select').forEach(x=>x.disabled=true);say(text,'ok');scrollTo(0,0)}
 $('save').onclick=async()=>{
   if(!changed())return say('You have not changed anything yet, so there is nothing to save.');
-  const fields=['in','out','zoom','x','y','straighten','fill','mute'],body={note:film.note.trim()||'edited by hand',title:film.title.trim(),subtitle:film.subtitle.trim(),hook:film.hook.trim(),look:film.look,back_in_time:film.back,
-    shots:shots.map(s=>{const o={i:s.i};for(const k of fields)if(s[k]!==first[s.i][k])o[k]=s[k];return o})};
+  const fields=['in','out','zoom','x','y','straighten','fill','mute','speed','into'],body={note:film.note.trim()||'edited by hand',title:film.title.trim(),subtitle:film.subtitle.trim(),hook:film.hook.trim(),look:film.look,back_in_time:film.back,
+    shots:shots.map((s,n)=>{const o={i:s.i};for(const k of fields)if(s[k]!==first[s.i][k])o[k]=s[k];
+    if(shots.findIndex(x=>x.i===s.i)<n)o.into=s.into;return o})};   // a second piece says how it comes in
   $('save').disabled=true;
   try{const r=await fetch('save',{method:'POST',body:JSON.stringify(body)}),t=await r.text();
     if(r.ok)end(`Saved as ${t}. Go back to the Video Studio window: it makes the new preview. You can close this page.`);else{say(t.replace(/^.*needs fixing:/,'This can\'t be saved yet:').replace('write "back_in_time": true','tick "The film may go back in time"'),'err');$('save').disabled=false}
@@ -149,7 +158,7 @@ $('leave').onclick=async()=>{if(changed()&&!confirm('Leave without saving your c
 onbeforeunload=e=>{if(!done&&changed())e.preventDefault()};onresize=place;
 
 $('look').append(new Option(`usual for this style (${D.usual})`,''),...D.looks.map(x=>new Option(x,x)));
-$('notes').textContent=['The colour, the titles and the song are not shown here: you see them in the preview.',D.cinema?'Cuts you trim move to the nearest beat of the song.':'',
+$('notes').textContent=['The colour, the titles, the song and the transitions are not shown here: you see them in the preview.',D.cinema?'Cuts you trim move to the nearest beat of the song.':'',
   D.sounds?'This film has voices laid over other pictures. They keep their time in the film, so check them in the preview.':''].filter(Boolean).join(' ');
 (async()=>{for(const s of first){say(`Loading shot ${s.i+1} of ${first.length}`);clip[s.i]=URL.createObjectURL(await(await fetch(String(s.i))).blob());if(!s.i)go(0)}
   strip();draw();say(HELP)})().catch(()=>say('A clip could not be loaded. Close this page and start again from Video Studio.','err'));

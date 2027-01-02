@@ -196,6 +196,16 @@ class Limits(unittest.TestCase):
         self.assertEqual([(s["in"], s["out"], s.get("into")) for s in new["shots"]], [(0, 3, "black"), (5, 10, None)])
         self.assertEqual((new["title_on"], new["music"]["at"]), (1, 8))
 
+    def test_two_pieces_of_one_clip_at_two_speeds_with_a_soft_transition(self):
+        st = {"shots": [{"clip": "a", "in": 0, "out": 10, "beats": 8}]}
+        new = v.revise(st, st["shots"], {"shots": [{"i": 0, "out": 4, "speed": 2}, {"i": 0, "in": 4, "speed": .5, "into": "dissolve"}]})
+        self.assertEqual([(s["speed"], s.get("into"), s.get("beats")) for s in new["shots"]], [(2, None, None), (.5, "dissolve", None)])
+
+    def test_a_soft_transition_needs_room(self):
+        st = {"style": "cinema", "shots": [{"clip": "a", "in": 0, "out": 1.5, "speed": 2}, {"clip": "a", "in": 5, "out": 9, "into": "dissolve"}]}
+        with self.assertRaisesRegex(SystemExit, "soft transition needs 1 second"):
+            v.check_story(st, {"a": clip("a")})
+
     def test_a_cut_on_the_beat_never_repeats_the_next_piece(self):
         shots = [{"clip": "a", "in": 0, "out": 3.4}, {"clip": "a", "in": 3.4, "out": 8}]
         said(v.on_beat, shots, {"a": clip("a")}, [float(i) for i in range(30)], 25, 20)
