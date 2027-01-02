@@ -100,7 +100,7 @@ On the first cinema film send the preview in `cinema` and offer `warm` as the al
 ## 5 Preview, then film
 1. Render with `--preview` (720p). Read what it prints: planned length, loudness near -16 LUFS, any black, frozen or silent stretch. Open `film_1.jpg` (start and end of every shot): no cut-off heads, no blur, no two near-identical shots in a row, title readable and off the faces. Read its notes on stutter, enlarged pictures, cuts off the beat, a long opening, shots with no face and a repeated ending. Fix only real faults, and render again at most once.
 2. Send the preview with one line on the story, and say what you could not judge: music, laughter, timing of a joke.
-3. Apply the user's changes by shot number in the next story. For small trims, splitting a shot and framing they can do it themselves: double-click `Video Studio.cmd`, choose the event and answer `e`. The page saves the next story. Then render without `--preview` (1080p) into `2 Films/<date> <title>.mp4`. It never replaces a film: a corrected one needs a new name. Finished films carry the title and the filming date, never the place.
+3. Apply the user's changes by shot number in the next story. For small trims, splitting a shot, speed, soft transitions and framing they can do it themselves: double-click `Video Studio.cmd`, choose the event and answer `e`. The page saves the next story. Then render without `--preview` (1080p) into `2 Films/<date> <title>.mp4`. It never replaces a film: a corrected one needs a new name. Finished films carry the title and the filming date, never the place.
 4. If the user corrects the same thing twice, propose one line for `taste.md`.
 5. At the end run the user's backup, if `NOTES.md` names one.
 
