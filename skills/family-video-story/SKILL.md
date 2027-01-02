@@ -21,7 +21,7 @@ This is the trial version of a later product in the style of Photo Studio.
 It runs on the user's Windows PC through a Remote Control session, because the clips are large and stay there. `<studio>` below is the Video Studio folder. Never suggest local vision models on a PC without a graphics card. Check the free space on the drive before a scan. Quote every path.
 
     "<studio>\9 Studio files\tools\video-story.cmd" followed by:
-    scan "<inbox>" --work "<work>"                         best moments, numbered (Italian speech by default)
+    scan "<inbox>" --work "<work>"                         best moments, numbered (Italian speech; add --lang en for English)
     look 12 15 "IMG_1.MOV@3-9" --work "<work>"             several stretches on one strip
     group "<studio>" --by event                            loose clips by date; add --move after a yes
     render "<work>\story_1.json" --work "<work>" --out "<work>\preview_1.mp4" --preview
@@ -47,7 +47,7 @@ Keep this folder out of OneDrive or any synced folder: 4K clips would fill it.
 5. Tell the user about any clip that could not be read, and any date marked unreliable.
 
 ## 2 Propose the story
-Find the one thing the day was about, in one sentence. A film about "grandma meets the baby" beats "Santo Stefano, all of it". Then shape it:
+Find the one thing the day was about, in one sentence. A film about "grandma meets the baby" beats "Boxing Day, all of it". Then shape it:
 - **Open** on a place or an arrival, with real sound. **Middle:** two to four small scenes. **End** on a quiet or tender picture, not on the last clip by the clock.
 - Keep the order of the day unless the story clearly gains. Across days or months keep it always: children change, and going back breaks the story. The render stops on a step back of a day or more: change the order, or write `"back_in_time": true` if the user wants it. Within one day it only mentions it.
 - In each scene go from the wide view to a face to a detail (hands, food, a toy), then a reaction.
@@ -59,7 +59,7 @@ Send the user at most 10 lines: the sentence, the scenes, the length, what you l
 ## 3 Cut
 Write `story_1.json` in the work folder. Every correction is a new file with the next number, never a change to the old one: its preview is `preview_2.mp4`, its check `film_2.jpg`. Going back means using an older number. Give each one a `note`, a few plain words on what changed, such as `"note": "shorter opening"`: the user chooses between versions by it.
 
-    {"note": "first version", "title": "Santo Stefano", "subtitle": "26 dicembre 2026", "style": "real", "format": "horizontal",
+    {"note": "first version", "title": "Boxing Day", "subtitle": "26 December 2026", "style": "real", "format": "horizontal",
      "shots": [{"m": 4}, {"m": 9, "out": 14.5, "into": "dissolve"}, {"clip": "IMG_0101.MOV", "in": 2.0, "out": 6.5}],
      "sounds": [{"clip": "DJI_x.MP4", "in": 30, "out": 42, "at": 15}]}
 
@@ -80,7 +80,7 @@ How to choose a cut:
 ## 4 The cinema style
 For "cinematic", "Tom Baker", or when the user gives a song and wants it to lead. It needs `music.file`; if there is none, ask for one.
 
-    {"style": "cinema", "format": "vertical", "hook": "Una domenica con papà", "title": "Sette mesi", "subtitle": "gennaio 2027",
+    {"style": "cinema", "format": "vertical", "hook": "A Sunday with Dad", "title": "Seven months", "subtitle": "January 2027",
      "music": {"file": "song.mp3", "at": 2.5},
      "shots": [{"m": 2}, {"m": 5, "beats": 2}, {"m": 6, "beats": 2}, {"m": 9, "beats": 6, "push": 1.05}, {"m": 14, "speed": 0.9}]}
 

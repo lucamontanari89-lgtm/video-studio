@@ -7,7 +7,7 @@ best moments, Claude proposes the story, you say yes or change it. Original clip
 - `scripts/video_story.py`: the program that scans the clips and renders the film
 - `scripts/editor.html`: the page to trim, reorder, reframe and straighten shots by hand. It runs only on your PC
 - `scripts/setup_windows.ps1`: setup, and update after a new version: `setup_windows.ps1 -Root "<your Video Studio folder>"`
-- `muse/video-studio-for-muse.md`: Video Studio for Muse, the same skill written for Muse, in Italian
+- `muse/video-studio-for-muse.md`: Video Studio for Muse, the same skill written for Muse
 - `docs/filming-tips.md`: how to film clips that cut together well
 - `tests/`: `python -m unittest discover tests`
 

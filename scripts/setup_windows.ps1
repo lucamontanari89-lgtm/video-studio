@@ -61,10 +61,10 @@ if ($LASTEXITCODE) { throw "video_story.py setup failed" }
 # self-check on a made-up clip, kept out of the inbox
 $t = "$Tools\temp\check"
 New-Item -ItemType Directory -Force "$t\in" | Out-Null
-& "$Tools\ffmpeg\bin\ffmpeg.exe" -v error -y -f lavfi -i "testsrc2=s=1920x1080:r=25:d=8" -f lavfi -i "sine=300:d=8" -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac "$t\in\prova.mp4"
+& "$Tools\ffmpeg\bin\ffmpeg.exe" -v error -y -f lavfi -i "testsrc2=s=1920x1080:r=25:d=8" -f lavfi -i "sine=300:d=8" -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac "$t\in\test.mp4"
 & "$Tools\video-story.cmd" scan "$t\in" --work "$t\work"
 if ($LASTEXITCODE) { throw "self-check: scan failed" }
-'{"title":"Prova","subtitle":"si parte","shots":[{"clip":"prova.mp4","in":1,"out":4,"steady":true},{"clip":"prova.mp4","in":4,"out":7,"into":"dissolve"}]}' | Set-Content "$t\story.json" -Encoding ascii
+'{"title":"Test","subtitle":"here we go","shots":[{"clip":"test.mp4","in":1,"out":4,"steady":true},{"clip":"test.mp4","in":4,"out":7,"into":"dissolve"}]}' | Set-Content "$t\story.json" -Encoding ascii
 & "$Tools\video-story.cmd" render "$t\story.json" --work "$t\work" --out "$t\work\film.mp4" --preview
 if ($LASTEXITCODE) { throw "self-check: render failed" }
 Write-Host "READY. Film check: $t\work\film.mp4"

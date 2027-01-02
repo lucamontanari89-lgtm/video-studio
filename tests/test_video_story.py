@@ -41,7 +41,7 @@ class Shortlist(unittest.TestCase):
             self.assertLessEqual(a["out"], b["in"])
 
     def test_sentence_at_the_edge_is_kept_whole(self):
-        c = clip(seconds=6, speech=[(0, 5.5, "ciao")])
+        c = clip(seconds=6, speech=[(0, 5.5, "hello")])
         m = v.shortlist([c], 40)[0][0]
         self.assertEqual((m["in"], m["out"]), (0, 5.5))
 
@@ -180,7 +180,7 @@ class Layers(unittest.TestCase):
         t = tempfile.TemporaryDirectory()
         self.addCleanup(t.cleanup)
         self.root = Path(t.name)
-        self.inbox, self.work = self.root / "1 Inbox" / "festa", self.root / "9 Studio files" / "festa"
+        self.inbox, self.work = self.root / "1 Inbox" / "party", self.root / "9 Studio files" / "party"
         self.inbox.mkdir(parents=True), self.work.mkdir(parents=True)
         good, clips = b"good" * 9, []
         for name, data, change in (("a.mp4", good, {}), ("copy.mp4", good, {}), ("black.mp4", b"1", {"light": 3}), ("blur.mp4", b"22", {"sharp": 1}),
@@ -191,7 +191,7 @@ class Layers(unittest.TestCase):
             for x in c["track"][:60] if name == "half.mp4" else c["track"]:
                 x.update(change or ({"light": 3} if name == "half.mp4" else {}))
             clips.append(c)
-        clips.append({**clip("talk.mp4", heard=True, bytes=7, speech=[(1, 2, "ciao")])})
+        clips.append({**clip("talk.mp4", heard=True, bytes=7, speech=[(1, 2, "hello")])})
         for x in clips[-1]["track"]:
             x["light"] = 3
         (self.inbox / "talk.mp4").write_bytes(b"7777777")
@@ -204,7 +204,7 @@ class Layers(unittest.TestCase):
         return said(v.sort, types.SimpleNamespace(work=str(self.work), move=move, undo=undo, backup=backup))[1]
 
     def files(self, name):
-        d = self.root / name / "festa"
+        d = self.root / name / "party"
         return {p.name for p in d.iterdir()} if d.exists() else set()
 
     def test_listing_moves_nothing(self):
@@ -223,7 +223,7 @@ class Layers(unittest.TestCase):
         self.assertEqual(v.find(self.inbox, "used.mp4").parent.parent.name, "7 Archive")
 
     def test_a_file_already_there_is_never_replaced(self):
-        d = self.root / "7 Archive" / "festa"
+        d = self.root / "7 Archive" / "party"
         d.mkdir(parents=True)
         (d / "a.mp4").write_bytes(b"older")
         self.assertIn("not moved", self.sort(True))
@@ -234,7 +234,7 @@ class Layers(unittest.TestCase):
     def test_undo_brings_everything_back(self):
         before = self.files("1 Inbox")
         self.sort(True)
-        (self.root / "8 To delete" / "festa" / "black.mp4").unlink()                # emptied by the user
+        (self.root / "8 To delete" / "party" / "black.mp4").unlink()                # emptied by the user
         text = self.sort(undo=True)
         self.assertIn("left alone: black.mp4", text)
         self.assertEqual(self.files("1 Inbox"), before - {"black.mp4"})
@@ -265,7 +265,7 @@ class Layers(unittest.TestCase):
         log.write_text(json.dumps([[n, w, "2026-01-01"] for n, w, _ in json.loads(log.read_text())]))
         self.assertIn("empty it yourself", self.sort(backup=copy))
         self.assertIn("first check the backup", self.sort())
-        (copy / "7 Archive" / "festa" / "a.mp4").write_bytes(b"cut")
+        (copy / "7 Archive" / "party" / "a.mp4").write_bytes(b"cut")
         self.assertIn("first check the backup", self.sort(backup=copy))
 
     def test_a_name_that_leads_outside_is_refused(self):
@@ -336,7 +336,7 @@ class Story(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / "song.mp3").write_bytes(b"x")
             f = Path(d) / "story.json"
-            f.write_text('\ufeffEcco la storia:\n```json\n{"music": {"file": "song.mp3"}, "shots": [{"m": 1}]}\n```\n', "utf-8")
+            f.write_text('\ufeffHere is the story:\n```json\n{"music": {"file": "song.mp3"}, "shots": [{"m": 1}]}\n```\n', "utf-8")
             st = v.load_story(f)
             self.assertEqual(st["shots"], [{"m": 1}])
             self.assertEqual(st["music"]["file"], str(Path(d) / "song.mp3"))
@@ -368,7 +368,7 @@ class Film(unittest.TestCase):
                        input=x.astype(np.float32).tobytes(), check=True)
         cls.heard = []
         cls.real = v.speech
-        v.speech = lambda p, s, l: (cls.heard.append(p.name), [(1, 3, "ciao")])[1]
+        v.speech = lambda p, s, l: (cls.heard.append(p.name), [(1, 3, "hello")])[1]
         scan = dict(inbox=str(d / "in"), work=str(d / "w"), lang="it", limit=40, overview=False)
         said(v.scan, types.SimpleNamespace(no_speech=True, **scan))
         said(v.scan, types.SimpleNamespace(no_speech=False, **scan))
@@ -395,7 +395,7 @@ class Film(unittest.TestCase):
         self.assertLess(np.median(off), .03)
 
     def test_plain_film_fades_its_title_on_a_short_shot(self):
-        out, info, text = self.film(title="Prova", shots=[{"clip": "DJI_20260601100000_A.MP4", "in": 4, "out": 7},
+        out, info, text = self.film(title="Test", shots=[{"clip": "DJI_20260601100000_A.MP4", "in": 4, "out": 7},
                                                          {"clip": "DJI_20260602100000_B.MP4", "in": 4, "out": 7, "into": "dissolve"}])
         self.assertIn("length as planned", text)
         self.assertEqual((info["w"], info["h"]), (1280, 720))
@@ -467,29 +467,29 @@ class Film(unittest.TestCase):
 
     def test_double_click_from_scan_to_film(self):
         d = self.dir / "studio"
-        (d / "1 Inbox" / "festa").mkdir(parents=True)
-        (d / "1 Inbox" / "festa" / "DJI_20260601100000_A.MP4").write_bytes((self.dir / "in" / "DJI_20260601100000_A.MP4").read_bytes())
+        (d / "1 Inbox" / "party").mkdir(parents=True)
+        (d / "1 Inbox" / "party" / "DJI_20260601100000_A.MP4").write_bytes((self.dir / "in" / "DJI_20260601100000_A.MP4").read_bytes())
         with unittest.mock.patch("builtins.input", side_effect=["1"]):
             _, text = said(v.go, types.SimpleNamespace(studio=str(d)))
         self.assertIn("Muse", text)
-        (d / "9 Studio files" / "festa" / "story.json").write_text('{"title": "Festa: 1", "shots": [{"m": 1}]}')
+        (d / "9 Studio files" / "party" / "story.json").write_text('{"title": "Party: 1", "shots": [{"m": 1}]}')
         with unittest.mock.patch("builtins.input", side_effect=["", "", "f", "n", "1", "n", "2", "f", "n"]):
             said(v.go, types.SimpleNamespace(studio=str(d)))
-            (d / "9 Studio files" / "festa" / "story.json").write_text('{"note": "same again", "title": "Festa: 1", "shots": [{"m": 1}]}')
+            (d / "9 Studio files" / "party" / "story.json").write_text('{"note": "same again", "title": "Party: 1", "shots": [{"m": 1}]}')
             _, text = said(v.go, types.SimpleNamespace(studio=str(d)))
         self.assertIn("1 shots  same again", text)                                  # versions are chosen by their note
-        self.assertEqual(len(list((d / "2 Films").glob("*Festa 1*.mp4"))), 2)       # the second never replaces the first
-        kept = json.loads(next((d / "9 Studio files" / "festa").glob("film *.json")).read_text("utf-8"))
+        self.assertEqual(len(list((d / "2 Films").glob("*Party 1*.mp4"))), 2)       # the second never replaces the first
+        kept = json.loads(next((d / "9 Studio files" / "party").glob("film *.json")).read_text("utf-8"))
         self.assertEqual(kept["shots"][0]["clip"], "DJI_20260601100000_A.MP4")      # the film can be made again without the shortlist
         self.assertNotIn("m", kept["shots"][0])
-        work = str(d / "9 Studio files" / "festa")
+        work = str(d / "9 Studio files" / "party")
         said(v.sort, types.SimpleNamespace(work=work, move=True, undo=False, backup=None))                   # clips put away: the film can still be made, and scanned
-        said(v.scan, types.SimpleNamespace(inbox=str(d / "1 Inbox" / "festa"), work=work, lang="it", no_speech=False, limit=40, overview=False))
+        said(v.scan, types.SimpleNamespace(inbox=str(d / "1 Inbox" / "party"), work=work, lang="it", no_speech=False, limit=40, overview=False))
         _, text = said(v.render, types.SimpleNamespace(work=work, story=work + "/story_1.json", out=str(d / "again.mp4"), preview=True))
         self.assertIn("length as planned", text)
 
     def test_cinema_film(self):
-        out, info, text = self.film(style="cinema", format="vertical", hook="Un giorno qualunque", title="Prova",
+        out, info, text = self.film(style="cinema", format="vertical", hook="An ordinary day", title="Test",
                                     music={"file": str(self.dir / "song.wav"), "at": 4},
                                     shots=[{"clip": "DJI_20260601100000_A.MP4", "in": 4, "out": 8, "push": 1.06, "fill": True, "x": .4},
                                            {"clip": "DJI_20260602100000_B.MP4", "in": 4, "out": 8, "beats": 6},
