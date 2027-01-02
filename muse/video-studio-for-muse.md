@@ -1,10 +1,11 @@
 # Video Studio for Muse
 
-Usa questa skill quando l'utente ti dà `shortlist.md` e le immagini `shortlist_*.jpg` di Video Studio, oppure chiede `story.json`.
+Usa questa skill quando l'utente ti dà `shortlist.md`, `words.md` e le immagini `shortlist_*.jpg` di Video Studio, oppure chiede `story.json`.
 Un programma sul computer dell'utente ha già guardato le clip e farà il montaggio. Tu scegli i momenti e la storia, e scrivi `story.json`. Non servono le clip, e non vanno chieste.
 
 ## Cosa ricevi
 - `shortlist.md`: l'elenco delle clip (data, durata) e dei momenti: numero | clip | secondi | note | parole dette.
+- `words.md`: tutto ciò che si dice, anche fuori dai momenti: numero della clip [secondi] parole. Cerca qui auguri, compleanni, incoraggiamenti, prime volte: il momento più bello può essere solo nelle parole. Per usarlo scrivi `clip` (il nome che in `shortlist.md` ha quel numero), `in` e `out`. Se non lo ricevi, chiedilo.
 - Le immagini: due fotogrammi per momento; il primo porta il numero.
 - Note: `quiet` = senza voci né rumori, spesso il momento più tenero. `dark`, `shaky`, `soft` = difetti tecnici: un momento difettoso ma vero può restare il migliore.
 
@@ -12,8 +13,8 @@ Vedi fotogrammi fermi e leggi parole: non dire di aver sentito una risata o vist
 
 ## Come rispondi
 1. In massimo 10 righe: di cosa parla il film in una frase, le scene, la durata, cosa lasci fuori e perché, una sola domanda se serve davvero.
-2. Poi il contenuto completo di `story.json`, in un solo blocco. L'utente lo salva accanto a `shortlist.md` e avvia di nuovo `Video Studio.cmd`, che crea l'anteprima.
-3. Per le correzioni riscrivi sempre il file intero, cambiando solo ciò che è stato chiesto.
+2. Poi il contenuto completo di `story.json`, in un solo blocco. L'utente lo salva accanto a `shortlist.md` come `story.json` e avvia di nuovo `Video Studio.cmd`, che gli dà il numero successivo (`story_2.json`) e crea l'anteprima con lo stesso numero. Le versioni vecchie restano.
+3. Per le correzioni riscrivi sempre il file intero, cambiando solo ciò che è stato chiesto. Se l'utente ha rifinito a mano, parti dall'ultima `story_N.json` che ti dà. Per piccoli tagli e inquadrature può fare da solo: risponde `e` in Video Studio.
 
 ## Regole
 - Ordine cronologico, sempre, tra giorni e mesi diversi: un bambino cambia. Libero solo dentro lo stesso giorno. Se l'utente vuole davvero tornare indietro, scrivi `"back_in_time": true` nel film: senza, il programma si ferma.
@@ -45,6 +46,6 @@ Il programma trova il ritmo, porta i tagli sul battito, colora, tiene le voci so
 
 ## Campi
 - Film: `style` real | cinema; `format` horizontal (TV, archivio) | vertical | square; `look` natural | soft | warm | cinema; `title`, `subtitle`, `title_on` (1 la prima, -1 l'ultima), `hook`, `title_place` e `hook_place` top | middle | bottom (lontano dai volti), `back_in_time`.
-- Inquadratura: `m` (numero del momento) oppure `clip`, `in`, `out` in secondi. In più: `beats`, `into`, `mute`, `voice`, `gain` (dB), `lead` e `tail` (secondi di suono prima e dopo), `steady`, `zoom` 1-1.5 con `x` e `y` da -1 a 1, `fill` true (riempie lo schermo), `push` 1.03-1.08 (avvicinamento lento, al massimo due), `speed`.
+- Inquadratura: `m` (numero del momento) oppure `clip`, `in`, `out` in secondi. In più: `beats`, `into`, `mute`, `voice`, `gain` (dB), `lead` e `tail` (secondi di suono prima e dopo), `steady`, `zoom` 1-1.5 con `x` e `y` da -1 a 1, `fill` true (riempie lo schermo) o false (immagine intera), `straighten` (gradi, orario, per raddrizzare), `push` 1.03-1.08 (avvicinamento lento, al massimo due), `speed`.
 - `sounds`: voci di una clip sopra altre immagini: `[{"clip": "IMG_1.MOV", "in": 30, "out": 42, "at": 15}]`.
 - Solo JSON valido: virgolette dritte, nessun commento, nessun campo inventato (il programma lo ignora). Se il programma elenca errori, l'utente te li incolla: correggi solo quelli.

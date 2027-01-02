@@ -8,7 +8,7 @@ foreach ($d in "$Root\1 Inbox", "$Root\2 Films", "$Root\7 Archive", "$Root\8 To 
 $free = [math]::Round((Get-PSDrive (Split-Path -Qualifier $Root).TrimEnd(":")).Free / 1GB)
 Write-Host "free space: $free GB"
 if ($free -lt 6) { throw "Less than 6 GB free: stopping before downloading anything." }
-Copy-Item "$PSScriptRoot\video_story.py" $Tools -Force
+Copy-Item "$PSScriptRoot\video_story.py", "$PSScriptRoot\editor.html" $Tools -Force
 
 # Fixed versions, used only if the download is exactly the file named here. To update one, change its address and its SHA-256.
 function Get-Tool($name, $url, $sha, $exe) {

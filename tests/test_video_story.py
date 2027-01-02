@@ -1,5 +1,5 @@
 """python -m unittest discover tests     (needs ffmpeg and the packages in video_story.PACKAGES; about a minute)"""
-import contextlib, io, json, shutil, subprocess, sys, tempfile, types, unittest, unittest.mock
+import contextlib, io, json, shutil, subprocess, sys, tempfile, threading, types, unittest, unittest.mock
 from datetime import datetime
 from pathlib import Path
 
@@ -64,6 +64,41 @@ class Shortlist(unittest.TestCase):
         retired = v.number(again, [a, b])
         self.assertEqual([m["n"] for m in again], [3, 2])
         self.assertEqual([m["n"] for m in retired], [1])
+
+
+    def test_a_long_clip_keeps_its_moments_among_many(self):
+        cs = [clip(f"s{i}", 20, date=f"2026-10-{1 + i % 28:02d}T10:00:00") for i in range(91)] + [clip("long", 600, date="2026-10-15T12:00:00")]
+        rng = np.random.default_rng(1)
+        for c in cs:
+            for x in c["track"]:
+                x["print"] = int(rng.integers(2 ** 62))
+        m = v.shortlist(cs, max(40, round(1.5 * len(cs))))[0]
+        self.assertEqual(sum(x["clip"] == "long" for x in m), 6)
+
+
+class Events(unittest.TestCase):
+    def test_loose_clips_become_events(self):
+        with tempfile.TemporaryDirectory() as d:
+            box = Path(d) / "1 Inbox"
+            box.mkdir()
+            for n in ("DJI_20261224200000_A.MP4", "DJI_20261224200000_A.LRF", "DJI_20261225003000_B.MP4", "DJI_20261225120000_C.MP4",
+                      "DJI_20261228120000_D.MP4", "DJI_20270101120000_E.MP4", "bad.mp4"):
+                (box / n).write_bytes(b"x")
+
+            def fake(p):
+                if p.name == "bad.mp4":
+                    raise ValueError("no picture")
+                return {"date": v.when(p, {})[0].isoformat(), "date_from": "file name", "seconds": 10}
+            run = lambda **k: said(v.group, types.SimpleNamespace(studio=d, **k))[1]
+            with unittest.mock.patch.object(v, "probe", fake):
+                self.assertIn("2026-12-24 to 2026-12-25: 3 clips", run(by="event", move=False))
+                self.assertIn("2026-12-24: 2 clips", run(by="day", move=False))             # half past midnight is still the 24th
+                self.assertIn("2026-12: 4 clips", run(by="month", move=False))
+                self.assertEqual(len(v.loose(d)), 6)
+                self.assertIn("left where it is: bad.mp4", run(by="event", move=True))
+            self.assertEqual({p.name for p in (box / "2026-12-24 to 2026-12-25").iterdir()},
+                             {"DJI_20261224200000_A.MP4", "DJI_20261224200000_A.LRF", "DJI_20261225003000_B.MP4", "DJI_20261225120000_C.MP4"})
+            self.assertEqual([p.name for p in v.loose(d)], ["bad.mp4"])
 
 
 class Cutting(unittest.TestCase):
@@ -261,6 +296,22 @@ class Story(unittest.TestCase):
             (Path(d) / "story.json").write_text(text if isinstance(text, str) else json.dumps(text), "utf-8")
             return v.load_story(Path(d) / "story.json")
 
+    def test_every_story_gets_its_own_number(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "story.json").write_text("first")
+            self.assertEqual(list(v.stories(d)), [1])
+            (Path(d) / "story.json").write_text("second")                           # saved again under the usual name
+            self.assertEqual([f.read_text() for f in v.stories(d).values()], ["first", "second"])
+            self.assertEqual(v.version(Path(d) / "story_2.json"), "_2")
+
+    def test_changes_by_hand(self):
+        st = {"title": "A", "title_on": 2, "music": {"file": "s", "at": 2.5}, "shots": [{"m": 1}, {"m": 2, "beats": 4}, {"m": 3, "beats": 2}]}
+        shown = [{"clip": "a", "in": 0, "out": 2.5}, {"clip": "a", "in": 5, "out": 7}, {"clip": "a", "in": 9, "out": 10}]
+        new = v.revise(st, shown, {"title": "B", "hook": "", "shots": [{"i": 0, "out": 3}, {"i": 2}, {"i": 1, "in": 5.5, "zoom": 1.2, "clip": "../x"}]})
+        self.assertEqual(new["shots"], [{"m": 1, "in": 0, "out": 3}, {"m": 3, "beats": 2}, {"m": 2, "in": 5.5, "out": 7, "zoom": 1.2}])
+        self.assertEqual((new["title"], new["title_on"], new["music"]["at"]), ("B", 3, 3))      # the title follows its shot, the song the opening
+        self.assertEqual(st["shots"][1], {"m": 2, "beats": 4})
+
     def test_every_wrong_field_is_named(self):
         ok = {"clip": "a", "in": 0, "out": 3}
         for st, word in (({"shots": [{**ok, "speed": 0}]}, "shot 1: speed"), ({"shots": [{**ok, "zoom": "1.2"}]}, "zoom must be a number"),
@@ -357,6 +408,53 @@ class Film(unittest.TestCase):
         white = [(v.grab(out, info, t, 1280)[300:420, 480:800].min(2) > 245).sum() for t in (1.4, 2.96)]
         self.assertGreater(white[0], white[1] + 300)
 
+    def test_the_page_saves_a_new_version_and_names_mistakes(self):
+        import urllib.error, urllib.request
+        work, answers, page_user = self.dir / "w", [], []
+        (work / "story_1.json").write_text(json.dumps({"shots": [{"clip": "DJI_20260601100000_A.MP4", "in": 4, "out": 7},
+                                                                  {"clip": "DJI_20260602100000_B.MP4", "in": 4, "out": 7}]}))
+
+        def user(url):
+            def post(what, edits):
+                try:
+                    with urllib.request.urlopen(url + what, json.dumps(edits).encode(), timeout=20) as r:
+                        return r.status, r.read().decode()
+                except urllib.error.HTTPError as e:
+                    return e.code, e.read().decode()
+
+            def visit():
+                answers.append(urllib.request.urlopen(url).read().decode())
+                answers.append(urllib.request.urlopen(url + "1").read())
+                try:
+                    urllib.request.urlopen(url.rsplit("/", 2)[0] + "/")             # without the key
+                except urllib.error.HTTPError as e:
+                    answers.append(e.code)
+                answers.append(post("save", {"shots": [{"i": 9}]}))
+                answers.append(post("save", {"shots": [{"i": 1}, {"i": 0}]}))
+                answers.append(post("save", {"shots": [{"i": 0, "straighten": 2.5}, {"i": 1, "out": 6}]}))
+            page_user.append(threading.Thread(target=visit))
+            page_user[0].start()
+        with unittest.mock.patch.object(v.webbrowser, "open", user):
+            new, _ = said(v.edit, types.SimpleNamespace(story=work / "story_1.json", work=work))
+        page_user[0].join(20)
+        page, video, closed, odd, back, good = answers
+        self.assertIn("DJI_20260602100000_B.MP4", page)
+        self.assertNotIn("__DATA__", page)
+        self.assertEqual(video[4:8], b"ftyp")
+        self.assertEqual((closed, odd[0], back[0], good), (404, 400, 422, (200, "story 2")))
+        self.assertIn("goes back 1 day", back[1])
+        self.assertEqual(new.name, "story_2.json")
+        self.assertEqual(json.loads(new.read_text())["shots"][1]["out"], 6)
+        self.assertFalse((work / "draft.json").exists())
+
+    def test_a_straightened_shot_has_no_empty_corners(self):
+        out, info, _ = self.film(shots=[{"clip": "DJI_20260601100000_A.MP4", "in": 4, "out": 6, "straighten": 8},
+                                        {"clip": "DJI_20260603100000_C.MP4", "in": 4, "out": 6, "straighten": -8, "fill": True}])
+        for t in (1, 3):
+            im = v.grab(out, info, t, 1280)
+            for corner in (im[:12, :12], im[:12, -12:], im[-12:, :12], im[-12:, -12:]):
+                self.assertGreater(corner.max(), 60)
+
     def test_a_film_never_replaces_a_clip_or_a_film(self):
         shots = [{"clip": "DJI_20260601100000_A.MP4", "in": 4, "out": 7}]
         (self.dir / "old.mp4").write_bytes(b"film")
@@ -375,14 +473,17 @@ class Film(unittest.TestCase):
             _, text = said(v.go, types.SimpleNamespace(studio=str(d)))
         self.assertIn("Muse", text)
         (d / "9 Studio files" / "festa" / "story.json").write_text('{"title": "Festa: 1", "shots": [{"m": 1}]}')
-        with unittest.mock.patch("builtins.input", side_effect=["1", "n", "y", "n", "1", "n", "y", "n"]):
+        with unittest.mock.patch("builtins.input", side_effect=["", "", "f", "n", "1", "n", "f", "n"]):
             said(v.go, types.SimpleNamespace(studio=str(d)))
             said(v.go, types.SimpleNamespace(studio=str(d)))
         self.assertEqual(len(list((d / "2 Films").glob("*Festa 1*.mp4"))), 2)       # the second never replaces the first
+        kept = json.loads(next((d / "9 Studio files" / "festa").glob("film *.json")).read_text("utf-8"))
+        self.assertEqual(kept["shots"][0]["clip"], "DJI_20260601100000_A.MP4")      # the film can be made again without the shortlist
+        self.assertNotIn("m", kept["shots"][0])
         work = str(d / "9 Studio files" / "festa")
         said(v.sort, types.SimpleNamespace(work=work, move=True, undo=False, backup=None))                   # clips put away: the film can still be made, and scanned
         said(v.scan, types.SimpleNamespace(inbox=str(d / "1 Inbox" / "festa"), work=work, lang="it", no_speech=False, limit=40, overview=False))
-        _, text = said(v.render, types.SimpleNamespace(work=work, story=work + "/story.json", out=str(d / "again.mp4"), preview=True))
+        _, text = said(v.render, types.SimpleNamespace(work=work, story=work + "/story_1.json", out=str(d / "again.mp4"), preview=True))
         self.assertIn("length as planned", text)
 
     def test_cinema_film(self):

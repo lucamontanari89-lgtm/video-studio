@@ -23,9 +23,10 @@ It runs on the user's Windows PC through a Remote Control session, because the c
     "<studio>\9 Studio files\tools\video-story.cmd" followed by:
     scan "<inbox>" --work "<work>"                         best moments, numbered (Italian speech by default)
     look 12 15 "IMG_1.MOV@3-9" --work "<work>"             several stretches on one strip
-    render "<story.json>" --work "<work>" --out "<work>\preview.mp4" --preview
+    group "<studio>" --by event                            loose clips by date; add --move after a yes
+    render "<work>\story_1.json" --work "<work>" --out "<work>\preview_1.mp4" --preview
 
-Do not read the program's source to use it. A second scan reuses what it already measured. If the tools are missing, run `scripts/setup_windows.ps1 -Root "<studio>"` from this plugin, with `video_story.py` beside it. Run the same command after a plugin update, or when the tool does not know an option named here: it replaces only the program.
+Do not read the program's source to use it. A second scan reuses what it already measured. If the tools are missing, run `scripts/setup_windows.ps1 -Root "<studio>"` from this plugin, with `video_story.py` and `editor.html` beside it. Run the same command after a plugin update, or when the tool does not know an option named here: it replaces only the program.
 
     <studio>\
       1 Inbox/<event>/          the clips, straight from the phone and the camera (with the .LRF files: they make the scan faster)
@@ -38,10 +39,11 @@ Do not read the program's source to use it. A second scan reuses what it already
 Keep this folder out of OneDrive or any synced folder: 4K clips would fill it.
 
 ## 1 Choose
+0. Loose clips in `1 Inbox`: run `group`, show the user the events it proposes, and move them after a yes. `--by day` or `--by month` if they prefer. One event, one film: months of clips in one folder give a weak shortlist.
 1. `scan`, then read `shortlist.md`, the `sheets/shortlist_*.jpg` and `taste.md`. Nothing else. On the sheets each moment has two frames; the first carries its number.
 2. A moment keeps its number for good, also after new clips and a new scan. `quiet` marks a moment without voices or noise: often the tender one.
 3. The shortlist judges sharpness, shake, light, faces, speech and loud moments. It does not know what matters: a flagged moment (dark, shaky, soft) can be the best one, and babies' faces may be missed.
-4. Only if the story has a hole: search `words.md` for something said, or `look` at one stretch. `scan --overview` makes sheets of everything: only when the user says something is missing.
+4. Always search `words.md` for greetings, birthdays, encouragement and first times: the best moment can be in the words, and the score does not know it. `look` at one stretch only if the story has a hole. `scan --overview` makes sheets of everything: only when the user says something is missing.
 5. Tell the user about any clip that could not be read, and any date marked unreliable.
 
 ## 2 Propose the story
@@ -55,7 +57,7 @@ Our starting points: 60 to 120 seconds from a normal family day, 12 to 25 shots,
 Send the user at most 10 lines: the sentence, the scenes, the length, what you left out and why, and one question if one really matters (a person, a voice, music). Render the preview in the same turn and send both together. Wait for the answer before the final render.
 
 ## 3 Cut
-Write `story.json`:
+Write `story_1.json` in the work folder. Every correction is a new file with the next number, never a change to the old one: its preview is `preview_2.mp4`, its check `film_2.jpg`. Going back means using an older number.
 
     {"title": "Santo Stefano", "subtitle": "26 dicembre 2026", "style": "real", "format": "horizontal",
      "shots": [{"m": 4}, {"m": 9, "out": 14.5, "into": "dissolve"}, {"clip": "IMG_0101.MOV", "in": 2.0, "out": 6.5}],
@@ -63,7 +65,7 @@ Write `story.json`:
 
 - `m` is a shortlisted moment: it brings its clip, times, steadying and voice setting. Anything written beside it wins. Trim long ones with `in` / `out` (seconds in the clip).
 - `format`: `horizontal` for the TV and the archive, `vertical` for phones, `square`. When film and clip have different shapes, the picture is cut around the faces if they all fit, otherwise shown whole over a soft copy of itself. `"fill": true` or `false` decides it yourself, `x`, `y` from -1 to 1 choose the part to keep.
-- Shot options: `into` cut | dissolve | black; `voice` true lowers the music; `mute`; `gain` in dB; `lead` / `tail` seconds of sound before or after the picture; `steady` true for shaky stretches; `zoom` 1 to 1.5 with `x`, `y` to fix framing; `push` 1.03 to 1.08 for a slow move in; `speed` 0.9 keeps its sound, below 0.8 it is silent, and 0.5 only on 50 or 60 fps clips.
+- Shot options: `into` cut | dissolve | black; `voice` true lowers the music; `mute`; `gain` in dB; `lead` / `tail` seconds of sound before or after the picture; `steady` true for shaky stretches; `zoom` 1 to 1.5 with `x`, `y` to fix framing; `straighten` in degrees, clockwise, for a crooked horizon; `push` 1.03 to 1.08 for a slow move in; `speed` 0.9 keeps its sound, below 0.8 it is silent, and 0.5 only on 50 or 60 fps clips.
 - `sounds` lays voices from one clip over other pictures: the table talk under the hands and the food.
 - `hook`: one line of text on the first shot. `title_on`: the shot that carries the title, -1 for the last. `title_place`, `hook_place`: top, middle or bottom, away from faces.
 - `look`: `natural`, `soft` (gentle contrast, paler), `warm` (barely there) or `cinema` (deep shadows, golden light). iPhone HDR is converted automatically.
@@ -96,9 +98,9 @@ The program finds the beat and moves each cut onto it, never inside a sentence. 
 On the first cinema film send the preview in `cinema` and offer `warm` as the alternative; write the answer in `taste.md`.
 
 ## 5 Preview, then film
-1. Render with `--preview` (720p). Read what it prints: planned length, loudness near -16 LUFS, any black, frozen or silent stretch. Open `film.jpg` (start and end of every shot): no cut-off heads, no blur, no two near-identical shots in a row, title readable and off the faces. Read its notes on stutter, enlarged pictures and cuts off the beat. Fix only real faults, and render again at most once.
+1. Render with `--preview` (720p). Read what it prints: planned length, loudness near -16 LUFS, any black, frozen or silent stretch. Open `film_1.jpg` (start and end of every shot): no cut-off heads, no blur, no two near-identical shots in a row, title readable and off the faces. Read its notes on stutter, enlarged pictures and cuts off the beat. Fix only real faults, and render again at most once.
 2. Send the preview with one line on the story, and say what you could not judge: music, laughter, timing of a joke.
-3. Apply the user's changes by shot number, then render without `--preview` (1080p) into `2 Films/<date> <title>.mp4`. It never replaces a film: a corrected one needs a new name. Finished films carry the title and the filming date, never the place.
+3. Apply the user's changes by shot number in the next story. For small trims and framing they can do it themselves: double-click `Video Studio.cmd`, choose the event and answer `e`. The page saves the next story. Then render without `--preview` (1080p) into `2 Films/<date> <title>.mp4`. It never replaces a film: a corrected one needs a new name. Finished films carry the title and the filming date, never the place.
 4. If the user corrects the same thing twice, propose one line for `taste.md`.
 5. At the end run the user's backup, if `NOTES.md` names one.
 
